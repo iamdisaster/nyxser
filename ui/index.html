@@ -1,0 +1,862 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nyxser</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <!-- Reusable vector icon sprite -->
+    <svg class="sprite" aria-hidden="true">
+      <defs>
+        <symbol id="i-nyxser" viewBox="0 0 32 32">
+          <path d="M16 3.2 26.8 8.6v7.1c0 6.9-4.5 11.4-10.8 13.1C9.7 27.1 5.2 22.6 5.2 15.7V8.6L16 3.2Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M11.2 21V11l9.6 10V11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </symbol>
+        <symbol id="i-mesh" viewBox="0 0 24 24">
+          <circle cx="5" cy="12" r="2.2"/>
+          <circle cx="12" cy="5.5" r="2.2"/>
+          <circle cx="12" cy="18.5" r="2.2"/>
+          <circle cx="19" cy="12" r="2.2"/>
+          <path d="M6.8 10.6 10.2 7M6.8 13.4l3.4 3.6M13.8 7l3.4 3.6M13.8 17l3.4-3.6"/>
+        </symbol>
+        <symbol id="i-key" viewBox="0 0 24 24">
+          <circle cx="8.5" cy="15.5" r="4.2"/>
+          <path d="M11.6 12.4 20 4M16.5 7.5l2.5 2.5M19 5l2 2"/>
+        </symbol>
+        <symbol id="i-lock" viewBox="0 0 24 24">
+          <rect x="4.5" y="10.5" width="15" height="10" rx="2.6"/>
+          <path d="M8 10.5V7.6a4 4 0 0 1 8 0v2.9"/>
+        </symbol>
+        <symbol id="i-bolt" viewBox="0 0 24 24">
+          <path d="M13 2.8 5.5 13.2h5.8L10.5 21.2 18.5 10.6h-5.8L13 2.8Z"/>
+        </symbol>
+        <symbol id="i-arrow-right" viewBox="0 0 24 24">
+          <path d="M5 12h14M13 6l6 6-6 6"/>
+        </symbol>
+        <symbol id="i-arrow-left" viewBox="0 0 24 24">
+          <path d="M19 12H5M11 6l-6 6 6 6"/>
+        </symbol>
+        <symbol id="i-upload" viewBox="0 0 24 24">
+          <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/>
+          <path d="M4 15.5v2.3A2.2 2.2 0 0 0 6.2 20h11.6a2.2 2.2 0 0 0 2.2-2.2v-2.3"/>
+        </symbol>
+        <symbol id="i-chat" viewBox="0 0 24 24">
+          <path d="M4.5 6.8A2.8 2.8 0 0 1 7.3 4h9.4a2.8 2.8 0 0 1 2.8 2.8v6.4a2.8 2.8 0 0 1-2.8 2.8H9.8L5.3 19.6V16H7.3a2.8 2.8 0 0 1-2.8-2.8V6.8Z"/>
+        </symbol>
+        <symbol id="i-users" viewBox="0 0 24 24">
+          <circle cx="12" cy="8" r="3.3"/>
+          <path d="M5.2 19.2c.9-3.2 3.4-4.8 6.8-4.8s5.9 1.6 6.8 4.8"/>
+        </symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24">
+          <path d="M12 5v14M5 12h14"/>
+        </symbol>
+        <symbol id="i-settings" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.4 1Z"/>
+        </symbol>
+        <symbol id="i-logout" viewBox="0 0 24 24">
+          <path d="M10 7V5.8A1.8 1.8 0 0 1 11.8 4h6.4A1.8 1.8 0 0 1 20 5.8v12.4a1.8 1.8 0 0 1-1.8 1.8h-6.4A1.8 1.8 0 0 1 10 18.2V17"/>
+          <path d="M4 12h10M11 9l3 3-3 3"/>
+        </symbol>
+        <symbol id="i-search" viewBox="0 0 24 24">
+          <circle cx="11" cy="11" r="6.5"/>
+          <path d="m16 16 4.2 4.2"/>
+        </symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24">
+          <rect x="9" y="9" width="11" height="11" rx="2.2"/>
+          <path d="M5 15V6.2A2.2 2.2 0 0 1 7.2 4H16"/>
+        </symbol>
+        <symbol id="i-check" viewBox="0 0 24 24">
+          <path d="m5 12.5 4.5 4.5L19 7.5"/>
+        </symbol>
+        <symbol id="i-checks" viewBox="0 0 24 24">
+          <path d="m2.8 12.8 4.2 4.2L16.2 7.8"/>
+          <path d="m8.8 12.8 4.2 4.2L22.2 7.8"/>
+        </symbol>
+        <symbol id="i-clock" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="8.5"/>
+          <path d="M12 7.5v5l3.2 2"/>
+        </symbol>
+        <symbol id="i-alert" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="8.8"/>
+          <path d="M12 8v4.6M12 16h.01"/>
+        </symbol>
+        <symbol id="i-send" viewBox="0 0 24 24">
+          <path d="M4 12 20 4l-4.5 16-4.3-6.2L4 12Z"/>
+          <path d="M20 4 11.2 13.8"/>
+        </symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24">
+          <path d="M4.5 7h15M9.5 7V4.8c0-.7.5-1.3 1.2-1.3h2.6c.7 0 1.2.6 1.2 1.3V7M6.8 7l.8 12a2 2 0 0 0 2 1.8h4.8a2 2 0 0 0 2-1.8l.8-12"/>
+        </symbol>
+        <symbol id="i-close" viewBox="0 0 24 24">
+          <path d="M6 6l12 12M18 6 6 18"/>
+        </symbol>
+        <symbol id="i-eye" viewBox="0 0 24 24">
+          <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/>
+          <circle cx="12" cy="12" r="3"/>
+        </symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24">
+          <path d="M12 3 20 6.8v5.4c0 5-3.4 8.3-8 9.8-4.6-1.5-8-4.8-8-9.8V6.8L12 3Z"/>
+          <path d="m9 12.2 2.1 2.1 4.1-4.2"/>
+        </symbol>
+        <symbol id="i-panel" viewBox="0 0 24 24">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/>
+          <path d="M15 4.5v15"/>
+        </symbol>
+        <symbol id="i-folder" viewBox="0 0 24 24">
+          <path d="M3.5 7.2A2.2 2.2 0 0 1 5.7 5h3.8l2 2.2h6.8a2.2 2.2 0 0 1 2.2 2.2v7.9a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2V7.2Z"/>
+        </symbol>
+        <symbol id="i-user-plus" viewBox="0 0 24 24">
+          <circle cx="10" cy="8.2" r="3.2"/>
+          <path d="M3.8 19c.8-3 3.1-4.5 6.2-4.5s5.4 1.5 6.2 4.5M19 8v6M16 11h6"/>
+        </symbol>
+        <symbol id="i-edit" viewBox="0 0 24 24">
+          <path d="M15.8 4.6a2.1 2.1 0 0 1 3 3L8.3 18.1 4 19.2l1.1-4.3L15.8 4.6Z"/>
+        </symbol>
+        <symbol id="i-paperclip" viewBox="0 0 24 24">
+          <path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/>
+        </symbol>
+        <symbol id="i-reply" viewBox="0 0 24 24">
+          <path d="M9 14 4 9l5-5"/>
+          <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v4.5"/>
+        </symbol>
+        <symbol id="i-smile" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M8.5 14.5s1.3 2 3.5 2 3.5-2 3.5-2"/>
+          <circle cx="9" cy="9.8" r="0.8" fill="currentColor"/>
+          <circle cx="15" cy="9.8" r="0.8" fill="currentColor"/>
+        </symbol>
+        <symbol id="i-download" viewBox="0 0 24 24">
+          <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/>
+          <path d="M4 16.5v1.8A2.2 2.2 0 0 0 6.2 20.5h11.6a2.2 2.2 0 0 0 2.2-2.2v-1.8"/>
+        </symbol>
+        <symbol id="i-refresh" viewBox="0 0 24 24">
+          <path d="M20 11a8 8 0 0 0-14.5-4.6M4 4v4h4"/>
+          <path d="M4 13a8 8 0 0 0 14.5 4.6M20 20v-4h-4"/>
+        </symbol>
+        <symbol id="i-file" viewBox="0 0 24 24">
+          <path d="M14 3.5H7.2A2.2 2.2 0 0 0 5 5.7v12.6a2.2 2.2 0 0 0 2.2 2.2h9.6a2.2 2.2 0 0 0 2.2-2.2V8.5L14 3.5Z"/>
+          <path d="M14 3.5v5h5"/>
+        </symbol>
+      </defs>
+    </svg>
+
+    <!-- Non-destructive floating toast stack -->
+    <div id="toast-root" class="toast-root" role="status" aria-live="polite"></div>
+
+    <!-- ================================================================== -->
+    <!-- SCREEN 1A: FIRST-RUN MASTER KEY SETUP                              -->
+    <!-- ================================================================== -->
+    <section id="screen-vault-setup" class="screen studio hidden">
+      <div class="studio-glow" aria-hidden="true"></div>
+      <header class="studio-topbar">
+        <div class="studio-brand">
+          <div class="brand-mark sm"><svg><use href="#i-nyxser"/></svg></div>
+          <span>Nyxser</span>
+        </div>
+        <div class="studio-steps">
+          <span class="s-step current"><em>01</em> Local Vault</span>
+          <span class="s-sep"></span>
+          <span class="s-step"><em>02</em> Topology</span>
+          <span class="s-sep"></span>
+          <span class="s-step"><em>03</em> Identity</span>
+        </div>
+        <div class="studio-top-right">
+          <span class="subtle-tag">NYX1 · ChaCha20-Poly1305</span>
+        </div>
+      </header>
+
+      <div class="studio-center">
+        <div class="vault-card">
+          <div class="vault-emblem">
+            <svg><use href="#i-lock"/></svg>
+          </div>
+          <h1>Encrypt local storage</h1>
+          <p class="studio-sub">Protect contacts, messages, topologies, and persistent identities at rest on this computer with a scrypt-derived master key.</p>
+
+          <form id="form-vault-setup" class="stack-form">
+            <div class="field">
+              <label for="vault-setup-key">Master key</label>
+              <div class="input-wrap">
+                <input id="vault-setup-key" type="password" placeholder="Minimum 8 characters" autocomplete="new-password" />
+                <button type="button" class="eye-btn" data-toggle-input="vault-setup-key" title="Show or hide key" aria-label="Show or hide key">
+                  <svg><use href="#i-eye"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="vault-setup-confirm">Confirm master key</label>
+              <div class="input-wrap">
+                <input id="vault-setup-confirm" type="password" placeholder="Re-enter master key" autocomplete="new-password" />
+                <button type="button" class="eye-btn" data-toggle-input="vault-setup-confirm" title="Show or hide key" aria-label="Show or hide key">
+                  <svg><use href="#i-eye"/></svg>
+                </button>
+              </div>
+            </div>
+            <p id="vault-setup-hint" class="field-hint">Nyxser never stores your master key on disk.</p>
+            <div class="vault-actions">
+              <button id="vault-enable" type="submit" class="cta-btn full">
+                <span>Enable Master Key</span>
+                <svg><use href="#i-arrow-right"/></svg>
+              </button>
+              <button id="vault-skip" type="button" class="text-btn">Continue without local encryption</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- SCREEN 1B: VAULT UNLOCK                                            -->
+    <!-- ================================================================== -->
+    <section id="screen-vault-unlock" class="screen studio hidden">
+      <div class="studio-glow" aria-hidden="true"></div>
+      <header class="studio-topbar">
+        <div class="studio-brand">
+          <div class="brand-mark sm"><svg><use href="#i-nyxser"/></svg></div>
+          <span>Nyxser</span>
+        </div>
+        <div class="studio-steps">
+          <span class="s-step current"><em>01</em> Unlock</span>
+          <span class="s-sep"></span>
+          <span class="s-step"><em>02</em> Topology</span>
+          <span class="s-sep"></span>
+          <span class="s-step"><em>03</em> Identity</span>
+        </div>
+        <div class="studio-top-right">
+          <span class="subtle-tag">NYX1 Sealed</span>
+        </div>
+      </header>
+
+      <div class="studio-center">
+        <div class="vault-card">
+          <div class="vault-emblem">
+            <svg><use href="#i-lock"/></svg>
+          </div>
+          <h1>Vault is locked</h1>
+          <p class="studio-sub">Enter your master key to unseal saved topologies, identities, and conversations.</p>
+          <form id="form-vault-unlock" class="stack-form">
+            <div class="field">
+              <label for="vault-unlock-key">Master key</label>
+              <div class="input-wrap">
+                <input id="vault-unlock-key" type="password" placeholder="Enter master key" autocomplete="current-password" />
+                <button type="button" class="eye-btn" data-toggle-input="vault-unlock-key" title="Show or hide key" aria-label="Show or hide key">
+                  <svg><use href="#i-eye"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="vault-actions">
+              <button id="vault-unlock" type="submit" class="cta-btn full">
+                <span>Unlock Nyxser</span>
+                <svg><use href="#i-arrow-right"/></svg>
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- SCREEN 2: CHOOSE TOPOLOGY (REDESIGNED FROM SCRATCH)                -->
+    <!-- ================================================================== -->
+    <section id="screen-topology" class="screen studio hidden">
+      <div class="studio-glow" aria-hidden="true"></div>
+
+      <header class="studio-topbar">
+        <div class="studio-brand">
+          <div class="brand-mark sm"><svg><use href="#i-nyxser"/></svg></div>
+          <span>Nyxser</span>
+        </div>
+
+        <div class="studio-steps">
+          <span class="s-step done"><svg><use href="#i-check"/></svg> Vault</span>
+          <span class="s-sep"></span>
+          <span class="s-step current"><em>01</em> Relay Topology</span>
+          <span class="s-sep"></span>
+          <span class="s-step"><em>02</em> Identity</span>
+        </div>
+
+        <div class="studio-top-right">
+          <button id="open-settings-topology" type="button" class="topbar-btn">
+            <svg><use href="#i-settings"/></svg>
+            <span>Settings</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="studio-stage">
+        <div class="stage-shell">
+          <div class="stage-hero">
+            <div class="stage-hero-copy">
+              <span class="eyebrow">Step 01 · Split-Path Network</span>
+              <h1>Choose a Relay Topology</h1>
+              <p>Select an M-of-N signed relay manifest (≥ 4 blind relays) so outbound and inbound mixnet paths remain strictly disjoint.</p>
+            </div>
+            <div class="stage-hero-actions">
+              <button id="browse-topology" type="button" class="action-pill primary-pill">
+                <svg><use href="#i-upload"/></svg>
+                <span>Import Manifest</span>
+              </button>
+              <button id="toggle-topo-path" type="button" class="action-pill">
+                <svg><use href="#i-folder"/></svg>
+                <span>Paste Path</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Collapsible manual path bar for CLI / power users -->
+          <form id="form-import-topology" class="path-drawer hidden">
+            <input id="topology-path" type="text" class="mono-input" placeholder="/path/to/live_topology.json" spellcheck="false" />
+            <button id="import-topology" type="submit" class="ghost accent sm">Verify &amp; Import</button>
+            <button id="close-topo-path" type="button" class="mini-close" aria-label="Close path input">
+              <svg><use href="#i-close"/></svg>
+            </button>
+          </form>
+
+          <!-- Empty hero drop-card when no topologies exist yet -->
+          <div id="topology-empty" class="hero-empty">
+            <div class="hero-empty-diagram" aria-hidden="true">
+              <div class="diag-node">You</div>
+              <div class="diag-paths">
+                <span>Tx Relays ──▸</span>
+                <span>◂── Rx SURBs</span>
+              </div>
+              <div class="diag-node accent"><svg><use href="#i-mesh"/></svg></div>
+              <div class="diag-paths">
+                <span>──▸ Mixnet</span>
+                <span>◂── Disjoint</span>
+              </div>
+              <div class="diag-node">Peer</div>
+            </div>
+            <h3>No relay topology imported yet</h3>
+            <p>Import a signed <code>topology.json</code> listing at least 4 running blind relays. Both chat participants must use the same manifest.</p>
+            <div class="hero-empty-btns">
+              <button id="empty-browse-topology" type="button" class="cta-btn">
+                <svg><use href="#i-upload"/></svg>
+                <span>Select topology.json</span>
+              </button>
+              <button id="empty-paste-topology" type="button" class="ghost">Paste file path</button>
+            </div>
+          </div>
+
+          <!-- Sculpted topology deck -->
+          <div id="topology-list" class="deck-grid"></div>
+        </div>
+      </div>
+
+      <footer class="studio-dock">
+        <div class="dock-inner">
+          <div class="dock-meta">
+            <span class="dock-dot"></span>
+            <span id="topology-dock-summary">Select or import a signed topology to continue.</span>
+          </div>
+          <div class="dock-actions">
+            <button id="topology-next" type="button" class="cta-btn" disabled>
+              <span>Continue to Identity</span>
+              <svg><use href="#i-arrow-right"/></svg>
+            </button>
+          </div>
+        </div>
+      </footer>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- SCREEN 3: CHOOSE IDENTITY (REDESIGNED FROM SCRATCH)                -->
+    <!-- ================================================================== -->
+    <section id="screen-identity" class="screen studio hidden">
+      <div class="studio-glow" aria-hidden="true"></div>
+
+      <header class="studio-topbar">
+        <div class="studio-brand">
+          <div class="brand-mark sm"><svg><use href="#i-nyxser"/></svg></div>
+          <span>Nyxser</span>
+        </div>
+
+        <div class="studio-steps">
+          <span class="s-step done"><svg><use href="#i-check"/></svg> Vault</span>
+          <span class="s-sep"></span>
+          <button id="step-back-topology" type="button" class="s-step done clickable">
+            <svg><use href="#i-check"/></svg> Relay Topology
+          </button>
+          <span class="s-sep"></span>
+          <span class="s-step current"><em>02</em> Identity</span>
+        </div>
+
+        <div class="studio-top-right">
+          <button id="open-settings-identity" type="button" class="topbar-btn">
+            <svg><use href="#i-settings"/></svg>
+            <span>Settings</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="studio-stage">
+        <div class="stage-shell">
+          <div class="stage-hero">
+            <div class="stage-hero-copy">
+              <div class="eyebrow-row">
+                <span class="eyebrow">Step 02 · Cryptographic Persona</span>
+                <button id="identity-back" type="button" class="topo-context-pill" title="Switch relay topology">
+                  <svg><use href="#i-mesh"/></svg>
+                  <span id="identity-topology">Topology</span>
+                  <em>Switch</em>
+                </button>
+              </div>
+              <h1>Choose Your Identity</h1>
+              <p>Each identity is an Ed25519 keypair. Share its 64-hex PeerId with contacts — blind relays only ever see epoch-blinded tokens.</p>
+            </div>
+            <div class="stage-hero-actions">
+              <button id="toggle-create-identity" type="button" class="action-pill primary-pill">
+                <svg><use href="#i-plus"/></svg>
+                <span>New Identity</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Bespoke Segmented Identity Creator -->
+          <form id="form-create-identity" class="creator-studio hidden">
+            <div class="creator-top">
+              <div class="seg-control" role="tablist" aria-label="Identity persistence">
+                <button id="seg-persistent" type="button" class="seg-btn active" data-mode="persistent">
+                  <svg><use href="#i-key"/></svg>
+                  <div>
+                    <strong>Persistent</strong>
+                    <small>Saved on disk · Keeps history</small>
+                  </div>
+                </button>
+                <button id="seg-ephemeral" type="button" class="seg-btn" data-mode="ephemeral">
+                  <svg><use href="#i-bolt"/></svg>
+                  <div>
+                    <strong>Ephemeral</strong>
+                    <small>RAM only · Wiped on exit</small>
+                  </div>
+                </button>
+              </div>
+              <button id="close-creator" type="button" class="mini-close" aria-label="Close creator">
+                <svg><use href="#i-close"/></svg>
+              </button>
+            </div>
+
+            <div class="creator-bar">
+              <input id="identity-label" type="text" placeholder="Display handle (e.g. satoshi)" maxlength="48" autocomplete="off" />
+              <button id="create-identity-submit" type="submit" class="cta-btn sm-cta">
+                <svg><use href="#i-plus"/></svg>
+                <span id="create-identity-btn-text">Create Persistent Identity</span>
+              </button>
+            </div>
+          </form>
+
+          <!-- Empty notice when 0 identities exist -->
+          <div id="identity-empty" class="identity-empty-hint hidden">
+            No saved identities yet — create a persistent or RAM-only identity above to begin.
+          </div>
+
+          <!-- Sculpted Persona Cards Grid -->
+          <div id="identity-list" class="persona-grid"></div>
+        </div>
+      </div>
+
+      <footer class="studio-dock">
+        <div class="dock-inner">
+          <label class="switch-label" id="remember-wrap">
+            <input id="remember-me" type="checkbox" class="switch-input" />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+            <span class="switch-text">Remember identity on this computer</span>
+          </label>
+
+          <div class="dock-actions">
+            <button id="dock-back-btn" type="button" class="ghost">
+              <svg><use href="#i-arrow-left"/></svg>
+              <span>Topology</span>
+            </button>
+            <button id="identity-next" type="button" class="cta-btn" disabled>
+              <span id="identity-next-label">Connect to Mixnet</span>
+              <svg><use href="#i-arrow-right"/></svg>
+            </button>
+          </div>
+        </div>
+      </footer>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- SCREEN 4: CONNECTING TO MIXNET                                     -->
+    <!-- ================================================================== -->
+    <section id="screen-connect" class="screen studio hidden">
+      <div class="studio-glow" aria-hidden="true"></div>
+
+      <header class="studio-topbar">
+        <div class="studio-brand">
+          <div class="brand-mark sm"><svg><use href="#i-nyxser"/></svg></div>
+          <span>Nyxser</span>
+        </div>
+        <div class="studio-top-right">
+          <span id="connect-elapsed" class="mono-badge">00:00</span>
+        </div>
+      </header>
+
+      <div class="studio-center">
+        <div class="connect-studio-card">
+          <div class="orbit-loader" aria-hidden="true">
+            <div class="orbit-ring"></div>
+            <div class="orbit-ring inner"></div>
+            <div class="orbit-core"><svg><use href="#i-nyxser"/></svg></div>
+          </div>
+          <h2>Bootstrapping Mixnet Session</h2>
+          <p id="connect-detail" class="studio-sub">Connecting to the topology relays…</p>
+          <div id="connect-chips" class="connect-chips"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- SCREEN 5: MAIN MESSENGER WORKSPACE                                 -->
+    <!-- ================================================================== -->
+    <section id="screen-chat" class="screen hidden app">
+      <nav class="rail" aria-label="Primary navigation">
+        <div class="rail-brand" title="Nyxser · Connected">
+          <svg><use href="#i-nyxser"/></svg>
+          <span class="online-dot"></span>
+        </div>
+
+        <button id="tab-chats" type="button" class="rail-btn active" title="Chats" aria-label="Chats">
+          <svg><use href="#i-chat"/></svg>
+          <span id="rail-unread" class="rail-badge hidden">0</span>
+        </button>
+
+        <button id="tab-contacts" type="button" class="rail-btn" title="Saved Contacts" aria-label="Contacts">
+          <svg><use href="#i-users"/></svg>
+        </button>
+
+        <button id="rail-new-chat" type="button" class="rail-btn" title="New Chat" aria-label="New Chat">
+          <svg><use href="#i-plus"/></svg>
+        </button>
+
+        <div class="rail-spacer"></div>
+
+        <button id="open-settings-chat" type="button" class="rail-btn" title="Settings" aria-label="Settings">
+          <svg><use href="#i-settings"/></svg>
+        </button>
+
+        <button id="disconnect" type="button" class="rail-btn danger-hover" title="Disconnect session" aria-label="Disconnect">
+          <svg><use href="#i-logout"/></svg>
+        </button>
+
+        <button id="me-avatar" type="button" class="avatar me" title="Click to copy your PeerId">N</button>
+      </nav>
+
+      <aside class="sidebar">
+        <header class="sidebar-head">
+          <div class="sidebar-title-row">
+            <h1 id="sidebar-title">Chats</h1>
+            <button id="toggle-new-chat" type="button" class="icon-btn accent-btn" title="Start new chat" aria-label="New chat">
+              <svg><use href="#i-plus"/></svg>
+            </button>
+          </div>
+
+          <div class="me-card">
+            <div class="me-info">
+              <div class="me-top">
+                <strong id="me-label">Identity</strong>
+                <span id="me-kind" class="mini-pill">persistent</span>
+              </div>
+              <span id="me-net" class="me-net">nym-default</span>
+            </div>
+            <button id="copy-peer" type="button" class="peer-copy-chip" title="Copy your full 64-hex PeerId">
+              <span id="copy-peer-text"></span>
+              <svg><use href="#i-copy"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="search-wrap">
+          <label class="search-field">
+            <svg aria-hidden="true"><use href="#i-search"/></svg>
+            <input id="search" type="search" placeholder="Search messages" autocomplete="off" />
+            <button id="search-clear" type="button" class="search-clear hidden" title="Clear search" aria-label="Clear search">
+              <svg><use href="#i-close"/></svg>
+            </button>
+          </label>
+        </div>
+
+        <div id="search-hits" class="search-hits hidden"></div>
+
+        <form id="new-chat" class="new-chat hidden">
+          <div class="new-chat-head">
+            <strong>Start a new chat</strong>
+            <button id="close-new-chat" type="button" class="mini-close" aria-label="Close">
+              <svg><use href="#i-close"/></svg>
+            </button>
+          </div>
+          <input id="contact-peer" type="text" class="mono-input" placeholder="Paste 64-hex PeerId" spellcheck="false" autocomplete="off" />
+          <div id="peer-valid-hint" class="peer-valid-hint">0 / 64 hex characters</div>
+          <input id="contact-name" type="text" placeholder="Contact name (optional)" maxlength="64" autocomplete="off" />
+          <button id="add-contact" type="submit" class="primary sm-btn">Open conversation</button>
+        </form>
+
+        <div id="contact-list" class="contact-list"></div>
+        <div id="people-list" class="contact-list hidden"></div>
+      </aside>
+
+      <main class="conversation">
+        <header class="conversation-head">
+          <button id="chat-back" type="button" class="icon-btn chat-back" title="Back to chats" aria-label="Back to chats">
+            <svg><use href="#i-arrow-left"/></svg>
+          </button>
+          <div id="chat-avatar" class="avatar hidden">?</div>
+          <div class="chat-copy">
+            <div class="chat-title-row">
+              <h2 id="chat-title">Nyxser</h2>
+              <span id="chat-tunnel-pill" class="tunnel-pill hidden"></span>
+            </div>
+            <button id="chat-peer-btn" type="button" class="chat-peer-btn hidden" title="Click to copy PeerId">
+              <span id="chat-peer"></span>
+              <svg><use href="#i-copy"/></svg>
+            </button>
+          </div>
+          <div class="head-actions">
+            <button id="add-from-chat" type="button" class="ghost sm hidden">
+              <svg><use href="#i-user-plus"/></svg><span class="btn-label">Save contact</span>
+            </button>
+            <button id="toggle-circuit" type="button" class="ghost sm hidden" title="Live Split-Path Circuit &amp; Telemetry">
+              <svg><use href="#i-mesh"/></svg><span class="btn-label">Circuit</span>
+            </button>
+            <button id="toggle-details" type="button" class="icon-btn hidden" title="Conversation details" aria-label="Conversation details">
+              <svg><use href="#i-panel"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="request-bar" class="request-bar hidden">
+          <div class="request-copy">
+            <strong>Unknown sender</strong>
+            <p>This PeerId is not in your saved contacts yet.</p>
+          </div>
+          <button id="request-add" type="button" class="primary sm-btn">Save contact</button>
+          <button id="request-delete" type="button" class="ghost sm-btn">Delete chat</button>
+        </div>
+
+        <div class="messages-stage">
+          <div id="messages" class="messages"></div>
+          <button id="jump-latest" type="button" class="jump-latest hidden">↓ Latest</button>
+        </div>
+
+        <div id="reply-bar" class="composer-context-bar hidden">
+          <svg class="ctx-icon"><use href="#i-reply"/></svg>
+          <div class="ctx-copy">
+            <strong id="reply-bar-author">Replying</strong>
+            <span id="reply-bar-text"></span>
+          </div>
+          <button id="cancel-reply" type="button" class="mini-close" aria-label="Cancel reply">
+            <svg><use href="#i-close"/></svg>
+          </button>
+        </div>
+
+        <div id="pending-file-bar" class="composer-context-bar file-ctx hidden">
+          <svg class="ctx-icon"><use href="#i-paperclip"/></svg>
+          <div class="ctx-copy">
+            <strong id="pending-file-name">Attachment</strong>
+            <span>Ready to multiplex over dedicated MuxStream (add an optional caption below)</span>
+          </div>
+          <button id="cancel-pending-file" type="button" class="mini-close" aria-label="Remove attachment">
+            <svg><use href="#i-close"/></svg>
+          </button>
+        </div>
+
+        <form id="composer" class="composer">
+          <button id="attach-file" type="button" class="attach-btn" disabled title="Attach encrypted file or image (up to 25 MiB)" aria-label="Attach file">
+            <svg><use href="#i-paperclip"/></svg>
+          </button>
+          <div class="composer-box">
+            <textarea
+              id="draft"
+              rows="1"
+              maxlength="4000"
+              placeholder="Write an encrypted message… (Enter to send, Shift+Enter for new line, ```code``` supported)"
+              disabled
+            ></textarea>
+            <span id="draft-counter" class="draft-counter hidden">0 / 4000 B</span>
+          </div>
+          <button id="send" type="submit" class="send" disabled title="Send message (Enter)" aria-label="Send">
+            <svg><use href="#i-send"/></svg>
+          </button>
+        </form>
+      </main>
+
+      <aside id="details" class="details hidden">
+        <div class="details-head-bar">
+          <span>Circuit &amp; Contact</span>
+          <button id="close-details" type="button" class="mini-close" aria-label="Close details">
+            <svg><use href="#i-close"/></svg>
+          </button>
+        </div>
+
+        <div class="details-top">
+          <div id="details-avatar" class="avatar large">?</div>
+          <h2 id="details-name">Contact</h2>
+          <span id="details-saved-badge" class="mini-pill">Saved</span>
+        </div>
+
+        <!-- LIVE TOR-STYLE SPLIT-PATH CIRCUIT & TELEMETRY INSPECTOR -->
+        <div class="details-card circuit-card">
+          <div class="circuit-head">
+            <span class="details-card-label no-margin">Live Split-Path Circuit</span>
+            <span id="circuit-disjoint-badge" class="mini-pill">Standby</span>
+          </div>
+
+          <div id="circuit-lanes" class="circuit-lanes"></div>
+
+          <div class="telemetry-grid">
+            <div class="tel-tile">
+              <span>SRTT / RTO</span>
+              <strong id="tel-rtt">—</strong>
+            </div>
+            <div class="tel-tile">
+              <span>Frames Tx / Rx</span>
+              <strong id="tel-frames">0 / 0</strong>
+            </div>
+            <div class="tel-tile">
+              <span>Retrans / Rot</span>
+              <strong id="tel-retrans">0 / 0</strong>
+            </div>
+            <div class="tel-tile">
+              <span>SURB / Mux</span>
+              <strong id="tel-surb">0 / 0</strong>
+            </div>
+          </div>
+
+          <div class="circuit-mode-switch" role="group" aria-label="Traffic shaping profile">
+            <button id="mode-interactive" type="button" class="cmode-btn active">Interactive</button>
+            <button id="mode-constant" type="button" class="cmode-btn">Constant-Rate Cover</button>
+          </div>
+
+          <button id="rotate-circuit-btn" type="button" class="ghost sm full-btn">
+            <svg><use href="#i-refresh"/></svg> Hop-Scotch Rotate Relay
+          </button>
+        </div>
+
+        <div class="details-card">
+          <div class="details-card-label">Ed25519 PeerId</div>
+          <div id="details-peer" class="mono-box"></div>
+          <button id="details-copy" type="button" class="ghost sm full-btn">
+            <svg><use href="#i-copy"/></svg> Copy full PeerId
+          </button>
+        </div>
+
+        <div class="details-card">
+          <div class="details-card-label">Transport Profile</div>
+          <div class="sec-kv"><span>Session</span><strong id="details-tunnel">Standby</strong></div>
+          <div class="sec-kv"><span>Nym profile</span><strong id="details-mode">nym-default</strong></div>
+          <div class="sec-kv"><span>Multiplexer</span><strong>Credit-Controlled MuxSession</strong></div>
+          <div class="sec-kv"><span>Offline wake</span><strong>k = 3 HRW WakeCapsule</strong></div>
+        </div>
+
+        <div class="details-actions">
+          <button id="details-save" type="button" class="details-row">
+            <svg><use href="#i-user-plus"/></svg> Save to contacts
+          </button>
+          <button id="details-rename" type="button" class="details-row">
+            <svg><use href="#i-edit"/></svg> Rename contact
+          </button>
+          <button id="details-delete" type="button" class="details-row danger">
+            <svg><use href="#i-trash"/></svg> Delete conversation
+          </button>
+          <button id="details-remove" type="button" class="details-row danger">
+            <svg><use href="#i-trash"/></svg> Remove contact
+          </button>
+        </div>
+      </aside>
+    </section>
+
+    <!-- SETTINGS MODAL -->
+    <div id="settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <form id="form-settings" class="sheet">
+        <div class="sheet-head">
+          <h2 id="settings-title">Network &amp; Trust Settings</h2>
+          <button id="close-settings-x" type="button" class="mini-close" aria-label="Close">
+            <svg><use href="#i-close"/></svg>
+          </button>
+        </div>
+
+        <label class="sheet-field">
+          <span>Nym mixnet mode</span>
+          <select id="setting-mode">
+            <option value="nym-default">nym-default (Production · Full Poisson cover traffic)</option>
+            <option value="nym-development">nym-development (Local testing · Reduced burst delay)</option>
+          </select>
+        </label>
+
+        <label class="sheet-field">
+          <span>Default traffic shaping &amp; recovery</span>
+          <select id="setting-traffic-mode">
+            <option value="interactive">Interactive (ElasticBulk + Hedged sparse tail racing)</option>
+            <option value="constant-rate">Constant-Rate Cover Traffic (250 ms cadence + XOR-6 Cover FEC)</option>
+          </select>
+        </label>
+
+        <div class="sheet-grid">
+          <label class="sheet-field">
+            <span>Ephemeral gateways</span>
+            <input id="setting-gateways" type="number" min="1" max="8" value="2" />
+          </label>
+          <label class="sheet-field">
+            <span>Minimum authority quorum</span>
+            <input id="setting-min-threshold" type="number" min="0" max="32" value="0" />
+          </label>
+        </div>
+
+        <label class="sheet-field">
+          <span>Pinned authority PeerIds (optional root of trust)</span>
+          <textarea id="setting-authorities" rows="4" class="mono-input" spellcheck="false" placeholder="One 64-hex authority PeerId per line. Leave empty to use the manifest's embedded authorities."></textarea>
+        </label>
+
+        <p class="sheet-note">Set quorum to <code>0</code> to use the manifest's <code>threshold_m</code>. Network settings take effect the next time you connect.</p>
+
+        <div class="gate-actions">
+          <button id="forget-identity" type="button" class="link">Forget remembered identity</button>
+          <button id="close-settings" type="button" class="ghost">Cancel</button>
+          <button id="save-settings" type="submit" class="primary">Save settings</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- ACTION DIALOG MODAL -->
+    <div id="dialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+      <form id="form-dialog" class="sheet narrow">
+        <div class="sheet-head">
+          <h2 id="dialog-title">Contact</h2>
+          <button id="dialog-close-x" type="button" class="mini-close" aria-label="Close">
+            <svg><use href="#i-close"/></svg>
+          </button>
+        </div>
+        <p id="dialog-lead" class="lead compact"></p>
+        <input id="dialog-input" type="text" class="dialog-input hidden" maxlength="64" autocomplete="off" />
+        <div class="gate-actions">
+          <button id="dialog-cancel" type="button" class="ghost">Cancel</button>
+          <button id="dialog-ok" type="submit" class="primary">Save</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- IMAGE LIGHTBOX MODAL -->
+    <div id="lightbox" class="modal hidden" role="dialog" aria-modal="true" aria-label="Image preview">
+      <div class="lightbox-shell">
+        <div class="lightbox-bar">
+          <strong id="lightbox-title">Image</strong>
+          <div class="lightbox-actions">
+            <button id="lightbox-save" type="button" class="ghost sm">
+              <svg><use href="#i-download"/></svg> Save As…
+            </button>
+            <button id="lightbox-close" type="button" class="mini-close" aria-label="Close preview">
+              <svg><use href="#i-close"/></svg>
+            </button>
+          </div>
+        </div>
+        <img id="lightbox-img" alt="Encrypted attachment preview" />
+      </div>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>

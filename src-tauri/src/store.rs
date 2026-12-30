@@ -1,0 +1,1366 @@
+//! Local files for topologies, identities, contacts, messages, and settings.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use nym_blind_sdk::{
+    load_manifest, verify_manifest, IdentityKeypair, KeyFile, PeerId, SignedTopologyManifest,
+};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use crate::vault::{self, VaultStatus};
+
+pub const MAX_FUTURE_SKEW_MS: u64 = 60_000;
+
+pub fn default_message_status() -> String {
+    "delivered".to_string()
+}
+
+pub fn default_message_kind() -> String {
+    "text".to_string()
+}
+
+pub fn default_traffic_mode() -> String {
+    "interactive".to_string()
+}
+
+pub fn clamp_remote_sent_at_ms(remote_sent_at_ms: u64, local_now_ms: u64) -> u64 {
+    if remote_sent_at_ms == 0 {
+        return local_now_ms;
+    }
+    remote_sent_at_ms.min(local_now_ms.saturating_add(MAX_FUTURE_SKEW_MS))
+}
+
+pub fn sanitize_file_name(raw: &str) -> String {
+    let base = Path::new(raw.trim())
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    let cleaned: String = base
+        .chars()
+        .filter(|c| !c.is_control() && *c != '/' && *c != '\\')
+        .take(120)
+        .collect();
+    let trimmed = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if trimmed.is_empty() {
+        "attachment.bin".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn infer_mime_type(file_name: &str) -> String {
+    let ext = Path::new(file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "pdf" => "application/pdf",
+        "txt" | "md" | "rs" | "toml" | "json" | "log" | "csv" => "text/plain",
+        "zip" => "application/zip",
+        "tar" | "gz" | "tgz" => "application/gzip",
+        _ => "application/octet-stream",
+    }
+    .to_string()
+}
+
+pub fn is_previewable_image_mime(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+    )
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Settings {
+    pub nym_mode: String,
+    pub gateways: usize,
+    pub trust_authorities: Vec<String>,
+    #[serde(default)]
+    pub min_threshold: usize,
+    #[serde(default = "default_traffic_mode")]
+    pub traffic_mode: String,
+}
+
+impl Settings {
+    pub fn effective_min_threshold(&self) -> Option<usize> {
+        (self.min_threshold > 0).then_some(self.min_threshold)
+    }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            nym_mode: "nym-default".to_string(),
+            gateways: 2,
+            trust_authorities: Vec::new(),
+            min_threshold: 0,
+            traffic_mode: default_traffic_mode(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RememberState {
+    pub enabled: bool,
+    pub peer_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TopologyRecord {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub relays: usize,
+    pub imported_at_ms: u64,
+    #[serde(default)]
+    pub epoch_id: u64,
+    #[serde(default)]
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IdentityRecord {
+    pub peer_id: String,
+    pub label: String,
+    pub persistent: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Contact {
+    pub peer_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub saved: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReplyPreview {
+    pub id: String,
+    pub sender_peer_id: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileAttachment {
+    pub file_name: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub blake3_hex: String,
+    #[serde(default)]
+    pub stored_rel_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StoredMessage {
+    pub id: String,
+    pub peer_id: String,
+    pub text: String,
+    pub outbound: bool,
+    pub sent_at_ms: u64,
+    #[serde(default)]
+    pub received_at_ms: u64,
+    #[serde(default = "default_message_status")]
+    pub status: String,
+    #[serde(default = "default_message_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub reply_to: Option<ReplyPreview>,
+    #[serde(default)]
+    pub reactions: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub attachment: Option<FileAttachment>,
+}
+
+impl StoredMessage {
+    pub fn effective_unread_ms(&self) -> u64 {
+        if self.received_at_ms > 0 {
+            self.received_at_ms
+        } else {
+            self.sent_at_ms
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchHit {
+    pub peer_id: String,
+    pub name: String,
+    pub text: String,
+    pub outbound: bool,
+    pub sent_at_ms: u64,
+}
+
+pub struct Store {
+    root: PathBuf,
+    key: Mutex<Option<Zeroizing<[u8; 32]>>>,
+}
+
+impl Store {
+    pub fn open(root: PathBuf) -> Result<Self, String> {
+        let store = Self {
+            root,
+            key: Mutex::new(None),
+        };
+        store.ensure_dirs()?;
+        Ok(store)
+    }
+
+    pub fn vault_status(&self) -> Result<VaultStatus, String> {
+        vault::status(&self.root, self.key.lock().map_err(|_| "vault lock poisoned".to_string())?.is_some())
+    }
+
+    pub fn vault_skip(&self) -> Result<VaultStatus, String> {
+        vault::skip(&self.root)?;
+        self.vault_status()
+    }
+
+    pub fn vault_enable(&self, master_key: &str, confirm: &str) -> Result<VaultStatus, String> {
+        let key = vault::create(&self.root, master_key, confirm)?;
+        *self.key.lock().map_err(|_| "vault lock poisoned".to_string())? = Some(key);
+        self.encrypt_existing()?;
+        self.vault_status()
+    }
+
+    pub fn vault_unlock(&self, master_key: &str) -> Result<VaultStatus, String> {
+        let key = vault::unlock(&self.root, master_key)?;
+        *self.key.lock().map_err(|_| "vault lock poisoned".to_string())? = Some(key);
+        self.vault_status()
+    }
+
+    pub fn load_stored_manifest(&self, path: &str) -> Result<SignedTopologyManifest, String> {
+        let raw = self.read_protected_text(Path::new(path))?;
+        SignedTopologyManifest::from_json(&raw).map_err(|e| format!("topology: {e}"))
+    }
+
+    fn ensure_dirs(&self) -> Result<(), String> {
+        for dir in [
+            self.root.clone(),
+            self.root.join("topologies"),
+            self.root.join("identities"),
+            self.root.join("contacts"),
+            self.root.join("messages"),
+            self.root.join("reads"),
+            self.root.join("files"),
+        ] {
+            vault::ensure_private_dir(&dir)?;
+        }
+        Ok(())
+    }
+
+    pub fn settings(&self) -> Result<Settings, String> {
+        read_json_or(&self.root.join("settings.json"), Settings::default())
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> Result<(), String> {
+        write_json(&self.root.join("settings.json"), settings)
+    }
+
+    pub fn remember(&self) -> Result<RememberState, String> {
+        self.read_protected_json(&self.root.join("remember.json"), RememberState::default())
+    }
+
+    pub fn save_remember(&self, remember: &RememberState) -> Result<(), String> {
+        self.write_protected_json(&self.root.join("remember.json"), remember)
+    }
+
+    pub fn topologies(&self) -> Result<Vec<TopologyRecord>, String> {
+        let mut records: Vec<TopologyRecord> =
+            self.read_protected_json(&self.root.join("topologies").join("index.json"), Vec::new())?;
+        for record in &mut records {
+            if record.fingerprint.is_empty() && Path::new(&record.path).is_file() {
+                if let Ok(manifest) = self.load_stored_manifest(&record.path) {
+                    if let Ok(fp) = manifest.canonical_fingerprint_hex() {
+                        record.epoch_id = manifest.epoch_id;
+                        record.fingerprint = fp;
+                    }
+                }
+            }
+        }
+        Ok(records)
+    }
+
+    pub fn import_topology(&self, source: &str, settings: &Settings) -> Result<TopologyRecord, String> {
+        let source_path = PathBuf::from(source.trim());
+        if !source_path.is_file() {
+            return Err(format!("topology file not found: {}", source_path.display()));
+        }
+        let manifest = load_manifest(&source_path).map_err(|e| format!("topology: {e}"))?;
+        let authorities = parse_authorities(&settings.trust_authorities)?;
+        let verified = verify_manifest(&manifest, &authorities, settings.effective_min_threshold())
+            .map_err(|e| format!("topology verification failed: {e}"))?;
+        if verified.len() < 4 {
+            return Err("topology must list at least 4 relays".to_string());
+        }
+
+        let id = Uuid::new_v4().to_string();
+        let dest = self.root.join("topologies").join(format!("{id}.json"));
+        let raw = fs::read(&source_path).map_err(|e| format!("cannot import topology: {e}"))?;
+        self.write_protected(&dest, &raw)?;
+        let name = source_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("topology.json")
+            .to_string();
+        let record = TopologyRecord {
+            id,
+            name,
+            path: dest.display().to_string(),
+            relays: verified.len(),
+            imported_at_ms: now_ms(),
+            epoch_id: manifest.epoch_id,
+            fingerprint: manifest
+                .canonical_fingerprint_hex()
+                .map_err(|e| format!("topology fingerprint: {e}"))?,
+        };
+        let mut index = self.topologies()?;
+        index.push(record.clone());
+        self.write_protected_json(&self.root.join("topologies").join("index.json"), &index)?;
+        Ok(record)
+    }
+
+    pub fn topology(&self, id: &str) -> Result<TopologyRecord, String> {
+        self.topologies()?
+            .into_iter()
+            .find(|item| item.id == id)
+            .ok_or_else(|| "topology is not imported".to_string())
+    }
+
+    pub fn delete_topology(&self, id: &str) -> Result<(), String> {
+        let mut index = self.topologies()?;
+        let Some(pos) = index.iter().position(|item| item.id == id) else {
+            return Err("topology is not imported".to_string());
+        };
+        let removed = index.remove(pos);
+        let path = Path::new(&removed.path);
+        if path.starts_with(self.root.join("topologies")) && path.is_file() {
+            fs::remove_file(path)
+                .map_err(|e| format!("cannot remove topology file {}: {e}", path.display()))?;
+        }
+        self.write_protected_json(&self.root.join("topologies").join("index.json"), &index)
+    }
+
+    pub fn identities(&self) -> Result<Vec<IdentityRecord>, String> {
+        let mut identities = Vec::new();
+        let dir = self.root.join("identities");
+        let entries = fs::read_dir(&dir).map_err(|e| format!("cannot read identities: {e}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("cannot read identity: {e}"))?;
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let raw = self.read_protected_text(&path)?;
+            let value: serde_json::Value =
+                serde_json::from_str(&raw).map_err(|e| format!("invalid identity file: {e}"))?;
+            let peer_id = value
+                .get("peer_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if peer_id.is_empty() {
+                continue;
+            }
+            let label = value
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("identity")
+                .to_string();
+            identities.push(IdentityRecord {
+                peer_id,
+                label,
+                persistent: true,
+            });
+        }
+        identities.sort_by(|a, b| a.label.cmp(&b.label).then(a.peer_id.cmp(&b.peer_id)));
+        Ok(identities)
+    }
+
+    pub fn create_persistent(&self, label: &str) -> Result<IdentityRecord, String> {
+        let label = label.trim();
+        if label.is_empty() {
+            return Err("identity name is empty".to_string());
+        }
+        let (_keypair, record) = KeyFile::generate(Some(label.to_string()));
+        let path = self.identity_path(&record.peer_id);
+        let json = record
+            .to_json_pretty()
+            .map_err(|e| format!("cannot save identity: {e}"))?;
+        self.write_protected(&path, json.as_bytes())?;
+        Ok(IdentityRecord {
+            peer_id: record.peer_id.clone(),
+            label: label.to_string(),
+            persistent: true,
+        })
+    }
+
+    pub fn load_persistent(&self, peer_id: &str) -> Result<IdentityKeypair, String> {
+        let path = self.identity_path(peer_id);
+        let raw = self.read_protected_text(&path)?;
+        keypair_from_json(&raw)
+    }
+
+    pub fn identity_path(&self, peer_id: &str) -> PathBuf {
+        self.root
+            .join("identities")
+            .join(format!("{peer_id}.key.json"))
+    }
+
+    pub fn contacts(&self, local_peer_id: &str) -> Result<Vec<Contact>, String> {
+        let mut contacts: Vec<Contact> =
+            self.read_protected_json(&self.contacts_path(local_peer_id), Vec::new())?;
+        for contact in &mut contacts {
+            normalize_contact(contact);
+        }
+        Ok(contacts)
+    }
+
+    pub fn save_contacts(&self, local_peer_id: &str, contacts: &[Contact]) -> Result<(), String> {
+        self.write_protected_json(&self.contacts_path(local_peer_id), &contacts)
+    }
+
+    pub fn upsert_contact(
+        &self,
+        local_peer_id: &str,
+        peer_id: &str,
+        name: Option<&str>,
+    ) -> Result<Contact, String> {
+        let mut contacts = self.contacts(local_peer_id)?;
+        if let Some(existing) = contacts.iter_mut().find(|contact| contact.peer_id == peer_id) {
+            if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+                existing.name = name.to_string();
+                existing.saved = true;
+            }
+            let contact = existing.clone();
+            self.save_contacts(local_peer_id, &contacts)?;
+            return Ok(contact);
+        }
+        let chosen = name
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(peer_id)
+            .to_string();
+        let contact = Contact {
+            peer_id: peer_id.to_string(),
+            saved: chosen != peer_id,
+            name: chosen,
+        };
+        contacts.push(contact.clone());
+        contacts.sort_by(|a, b| a.name.cmp(&b.name).then(a.peer_id.cmp(&b.peer_id)));
+        self.save_contacts(local_peer_id, &contacts)?;
+        Ok(contact)
+    }
+
+    pub fn save_contact(
+        &self,
+        local_peer_id: &str,
+        peer_id: &str,
+        name: &str,
+    ) -> Result<Contact, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("contact name is empty".to_string());
+        }
+        let mut contacts = self.contacts(local_peer_id)?;
+        if let Some(existing) = contacts.iter_mut().find(|contact| contact.peer_id == peer_id) {
+            existing.name = name.to_string();
+            existing.saved = true;
+            let contact = existing.clone();
+            self.save_contacts(local_peer_id, &contacts)?;
+            return Ok(contact);
+        }
+        let contact = Contact {
+            peer_id: peer_id.to_string(),
+            name: name.to_string(),
+            saved: true,
+        };
+        contacts.push(contact.clone());
+        contacts.sort_by(|a, b| a.name.cmp(&b.name).then(a.peer_id.cmp(&b.peer_id)));
+        self.save_contacts(local_peer_id, &contacts)?;
+        Ok(contact)
+    }
+
+    pub fn remove_contact(&self, local_peer_id: &str, peer_id: &str) -> Result<(), String> {
+        let mut contacts = self.contacts(local_peer_id)?;
+        contacts.retain(|contact| contact.peer_id != peer_id);
+        self.save_contacts(local_peer_id, &contacts)?;
+        self.delete_conversation(local_peer_id, peer_id)
+    }
+
+    pub fn delete_conversation(&self, local_peer_id: &str, peer_id: &str) -> Result<(), String> {
+        let path = self
+            .root
+            .join("messages")
+            .join(local_peer_id)
+            .join(format!("{peer_id}.jsonl"));
+        if path.is_file() {
+            let existing = self.messages(local_peer_id, peer_id).unwrap_or_default();
+            for msg in existing {
+                if let Some(att) = msg.attachment {
+                    if !att.stored_rel_path.is_empty() {
+                        if let Ok(att_path) = self.resolve_attachment_path(&att.stored_rel_path) {
+                            let _ = fs::remove_file(att_path);
+                        }
+                    }
+                }
+            }
+            fs::remove_file(&path).map_err(|e| format!("cannot delete conversation: {e}"))?;
+        }
+        let mut reads = self.reads(local_peer_id)?;
+        reads.remove(peer_id);
+        self.save_reads(local_peer_id, &reads)
+    }
+
+    pub fn reads(&self, local_peer_id: &str) -> Result<std::collections::HashMap<String, u64>, String> {
+        self.read_protected_json(&self.reads_path(local_peer_id), std::collections::HashMap::new())
+    }
+
+    pub fn mark_read(&self, local_peer_id: &str, peer_id: &str, sent_at_ms: u64) -> Result<(), String> {
+        let mut reads = self.reads(local_peer_id)?;
+        let current = reads.get(peer_id).copied().unwrap_or(0);
+        if sent_at_ms >= current {
+            reads.insert(peer_id.to_string(), sent_at_ms);
+            self.save_reads(local_peer_id, &reads)?;
+        }
+        Ok(())
+    }
+
+    fn save_reads(
+        &self,
+        local_peer_id: &str,
+        reads: &std::collections::HashMap<String, u64>,
+    ) -> Result<(), String> {
+        self.write_protected_json(&self.reads_path(local_peer_id), reads)
+    }
+
+    fn reads_path(&self, local_peer_id: &str) -> PathBuf {
+        self.root.join("reads").join(format!("{local_peer_id}.json"))
+    }
+
+    #[cfg(test)]
+    pub fn append_message(&self, local_peer_id: &str, message: &StoredMessage) -> Result<(), String> {
+        self.upsert_message(local_peer_id, message).map(|_| ())
+    }
+
+    pub fn upsert_message(&self, local_peer_id: &str, message: &StoredMessage) -> Result<bool, String> {
+        let dir = self.root.join("messages").join(local_peer_id);
+        vault::ensure_private_dir(&dir)?;
+        let path = dir.join(format!("{}.jsonl", message.peer_id));
+        let mut existing = if path.is_file() {
+            self.messages(local_peer_id, &message.peer_id)?
+        } else {
+            Vec::new()
+        };
+        if existing.iter().any(|item| item.id == message.id) {
+            return Ok(false);
+        }
+        existing.push(message.clone());
+        sort_messages(&mut existing);
+        self.save_messages_file(&path, &existing)?;
+        Ok(true)
+    }
+
+    pub fn update_message_status(
+        &self,
+        local_peer_id: &str,
+        peer_id: &str,
+        message_id: &str,
+        new_status: &str,
+    ) -> Result<Option<StoredMessage>, String> {
+        let path = self
+            .root
+            .join("messages")
+            .join(local_peer_id)
+            .join(format!("{peer_id}.jsonl"));
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let mut existing = self.messages(local_peer_id, peer_id)?;
+        let mut updated = None;
+        let mut changed = false;
+        for item in &mut existing {
+            if item.id == message_id {
+                if item.status == "delivered" && new_status != "delivered" {
+                    return Ok(Some(item.clone()));
+                }
+                if item.status != new_status {
+                    item.status = new_status.to_string();
+                    changed = true;
+                }
+                updated = Some(item.clone());
+                break;
+            }
+        }
+        if changed {
+            self.save_messages_file(&path, &existing)?;
+        }
+        Ok(updated)
+    }
+
+    pub fn apply_reaction(
+        &self,
+        local_peer_id: &str,
+        peer_id: &str,
+        message_id: &str,
+        actor_peer_id: &str,
+        emoji: &str,
+        remove: bool,
+    ) -> Result<Option<StoredMessage>, String> {
+        let path = self
+            .root
+            .join("messages")
+            .join(local_peer_id)
+            .join(format!("{peer_id}.jsonl"));
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let mut existing = self.messages(local_peer_id, peer_id)?;
+        let mut updated = None;
+        for item in &mut existing {
+            if item.id == message_id {
+                toggle_reaction_map(&mut item.reactions, emoji, actor_peer_id, remove);
+                updated = Some(item.clone());
+                break;
+            }
+        }
+        if updated.is_some() {
+            self.save_messages_file(&path, &existing)?;
+        }
+        Ok(updated)
+    }
+
+    pub fn finalize_file_message(
+        &self,
+        local_peer_id: &str,
+        peer_id: &str,
+        message_id: &str,
+        rel_path: Option<&str>,
+        status: &str,
+    ) -> Result<Option<StoredMessage>, String> {
+        let path = self
+            .root
+            .join("messages")
+            .join(local_peer_id)
+            .join(format!("{peer_id}.jsonl"));
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let mut existing = self.messages(local_peer_id, peer_id)?;
+        let mut updated = None;
+        for item in &mut existing {
+            if item.id == message_id {
+                if let (Some(rel), Some(att)) = (rel_path, item.attachment.as_mut()) {
+                    att.stored_rel_path = rel.to_string();
+                }
+                item.status = status.to_string();
+                updated = Some(item.clone());
+                break;
+            }
+        }
+        if updated.is_some() {
+            self.save_messages_file(&path, &existing)?;
+        }
+        Ok(updated)
+    }
+
+    pub fn save_attachment_bytes(
+        &self,
+        local_peer_id: &str,
+        transfer_id: &str,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<String, String> {
+        let safe_name = sanitize_file_name(file_name);
+        let safe_id: String = transfer_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .take(64)
+            .collect();
+        let file_id = if safe_id.is_empty() {
+            Uuid::new_v4().to_string()
+        } else {
+            safe_id
+        };
+        let rel = format!("files/{local_peer_id}/{file_id}_{safe_name}");
+        let abs = self.resolve_attachment_path(&rel)?;
+        if let Some(parent) = abs.parent() {
+            vault::ensure_private_dir(parent)?;
+        }
+        self.write_protected(&abs, bytes)?;
+        Ok(rel)
+    }
+
+    pub fn read_attachment_bytes(&self, rel_path: &str) -> Result<Vec<u8>, String> {
+        let abs = self.resolve_attachment_path(rel_path)?;
+        self.read_protected(&abs)
+    }
+
+    fn resolve_attachment_path(&self, rel_path: &str) -> Result<PathBuf, String> {
+        let rel = Path::new(rel_path);
+        if rel.is_absolute() {
+            return Err("attachment path must be relative".to_string());
+        }
+        let mut parts = rel.components();
+        let Some(Component::Normal(first)) = parts.next() else {
+            return Err("invalid attachment path".to_string());
+        };
+        if first != "files" {
+            return Err("attachment path must reside under files/".to_string());
+        }
+        for comp in parts {
+            if !matches!(comp, Component::Normal(_)) {
+                return Err("attachment path contains disallowed traversal".to_string());
+            }
+        }
+        Ok(self.root.join(rel))
+    }
+
+    fn save_messages_file(&self, path: &Path, messages: &[StoredMessage]) -> Result<(), String> {
+        let mut raw = String::new();
+        for item in messages {
+            let line = serde_json::to_string(item).map_err(|e| e.to_string())?;
+            raw.push_str(&line);
+            raw.push('\n');
+        }
+        self.write_protected(path, raw.as_bytes())
+    }
+
+    pub fn messages(&self, local_peer_id: &str, peer_id: &str) -> Result<Vec<StoredMessage>, String> {
+        let path = self
+            .root
+            .join("messages")
+            .join(local_peer_id)
+            .join(format!("{peer_id}.jsonl"));
+        if !path.is_file() {
+            return Ok(Vec::new());
+        }
+        let raw = self.read_protected_text(&path)?;
+        let mut messages = Vec::new();
+        for line in raw.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let message: StoredMessage =
+                serde_json::from_str(line).map_err(|e| format!("invalid stored message: {e}"))?;
+            messages.push(message);
+        }
+        sort_messages(&mut messages);
+        Ok(messages)
+    }
+
+    pub fn search(&self, local_peer_id: &str, query: &str) -> Result<Vec<SearchHit>, String> {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let contacts = self.contacts(local_peer_id)?;
+        let dir = self.root.join("messages").join(local_peer_id);
+        if !dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut hits = Vec::new();
+        let entries = fs::read_dir(&dir).map_err(|e| format!("cannot search messages: {e}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("cannot search messages: {e}"))?;
+            let path = entry.path();
+            let Some(peer_id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            let name = contacts
+                .iter()
+                .find(|contact| contact.peer_id == peer_id)
+                .map(|contact| contact.name.clone())
+                .unwrap_or_else(|| peer_id.to_string());
+            for message in self.messages(local_peer_id, peer_id)? {
+                if message.text.to_lowercase().contains(&query) || name.to_lowercase().contains(&query)
+                {
+                    hits.push(SearchHit {
+                        peer_id: message.peer_id,
+                        name: name.clone(),
+                        text: message.text,
+                        outbound: message.outbound,
+                        sent_at_ms: message.sent_at_ms,
+                    });
+                }
+            }
+        }
+        hits.sort_by_key(|a| std::cmp::Reverse(a.sent_at_ms));
+        hits.truncate(100);
+        Ok(hits)
+    }
+
+    fn contacts_path(&self, local_peer_id: &str) -> PathBuf {
+        self.root
+            .join("contacts")
+            .join(format!("{local_peer_id}.json"))
+    }
+
+    fn unlocked_key(&self) -> Result<Option<Zeroizing<[u8; 32]>>, String> {
+        Ok(self
+            .key
+            .lock()
+            .map_err(|_| "vault lock poisoned".to_string())?
+            .clone())
+    }
+
+    fn vault_enabled(&self) -> Result<bool, String> {
+        Ok(vault::read_vault(&self.root)?
+            .map(|vault| vault.enabled)
+            .unwrap_or(false))
+    }
+
+    fn read_protected_text(&self, path: &Path) -> Result<String, String> {
+        let bytes = self.read_protected(path)?;
+        String::from_utf8(bytes).map_err(|_| format!("invalid {}", path.display()))
+    }
+
+    fn read_protected(&self, path: &Path) -> Result<Vec<u8>, String> {
+        let raw = fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        if vault::is_sealed(&raw) {
+            let key = self
+                .unlocked_key()?
+                .ok_or_else(|| "master key required".to_string())?;
+            return vault::open(&key, &self.aad(path), &raw);
+        }
+        if self.vault_enabled()? && self.unlocked_key()?.is_none() {
+            return Err("master key required".to_string());
+        }
+        Ok(raw)
+    }
+
+    fn write_protected(&self, path: &Path, plaintext: &[u8]) -> Result<(), String> {
+        let bytes = if let Some(key) = self.unlocked_key()? {
+            vault::seal(&key, &self.aad(path), plaintext)?
+        } else if self.vault_enabled()? {
+            return Err("master key required".to_string());
+        } else {
+            plaintext.to_vec()
+        };
+        vault::atomic_write_private(path, &bytes)
+    }
+
+    fn read_protected_json<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &Path,
+        fallback: T,
+    ) -> Result<T, String> {
+        if !path.is_file() {
+            return Ok(fallback);
+        }
+        let raw = self.read_protected_text(path)?;
+        serde_json::from_str(&raw).map_err(|e| format!("invalid {}: {e}", path.display()))
+    }
+
+    fn write_protected_json<T: Serialize>(&self, path: &Path, value: &T) -> Result<(), String> {
+        let raw = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+        self.write_protected(path, raw.as_bytes())
+    }
+
+    fn aad(&self, path: &Path) -> Vec<u8> {
+        path.strip_prefix(&self.root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .into_owned()
+            .into_bytes()
+    }
+
+    fn encrypt_existing(&self) -> Result<(), String> {
+        let mut files = Vec::new();
+        collect_files(&self.root.join("topologies"), &mut files)?;
+        collect_files(&self.root.join("identities"), &mut files)?;
+        collect_files(&self.root.join("contacts"), &mut files)?;
+        collect_files(&self.root.join("messages"), &mut files)?;
+        collect_files(&self.root.join("reads"), &mut files)?;
+        collect_files(&self.root.join("files"), &mut files)?;
+        let remember = self.root.join("remember.json");
+        if remember.is_file() {
+            files.push(remember);
+        }
+        let legacy = self.root.join("identity.key.json");
+        if legacy.is_file() {
+            files.push(legacy);
+        }
+        for path in files {
+            let raw = fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            if vault::is_sealed(&raw) {
+                continue;
+            }
+            self.write_protected(&path, &raw)?;
+        }
+        Ok(())
+    }
+}
+
+fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let entries = fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files(&path, files)?;
+        } else if path.is_file() {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn keypair_from_json(raw: &str) -> Result<IdentityKeypair, String> {
+    let parsed: KeyFile =
+        serde_json::from_str(raw).map_err(|e| format!("invalid identity file: {e}"))?;
+    let seed = Zeroizing::new(
+        hex::decode(parsed.secret_seed.trim()).map_err(|_| "invalid identity secret".to_string())?,
+    );
+    let seed_arr: [u8; 32] = seed
+        .as_slice()
+        .try_into()
+        .map_err(|_| "identity secret must be 32 bytes".to_string())?;
+    let keypair = IdentityKeypair::from_secret_bytes(seed_arr);
+    let declared = nym_blind_sdk::parse_peer_id_hex(&parsed.peer_id)
+        .map_err(|e| format!("invalid identity peer id: {e}"))?;
+    if keypair.peer_id() != declared {
+        return Err("identity file has a mismatched peer id".to_string());
+    }
+    Ok(keypair)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DestroyReport {
+    pub topologies: usize,
+    pub identities: usize,
+    pub contacts: usize,
+    pub conversations: usize,
+}
+
+/// Remove imported topologies, persistent identities, contacts, and messages.
+/// Settings and the WebKit cache stay in place.
+pub fn destroy_messenger_data(root: &Path) -> Result<DestroyReport, String> {
+    let report = DestroyReport {
+        topologies: count_files(&root.join("topologies"), "json", Some("index.json"))?,
+        identities: count_files(&root.join("identities"), "json", None)?,
+        contacts: count_files(&root.join("contacts"), "json", None)?,
+        conversations: count_nested_files(&root.join("messages"), "jsonl")?,
+    };
+
+    for name in [
+        "topologies",
+        "identities",
+        "contacts",
+        "messages",
+        "reads",
+        "files",
+    ] {
+        remove_dir_if_present(&root.join(name))?;
+    }
+    remove_file_if_present(&root.join("remember.json"))?;
+    remove_file_if_present(&root.join("identity.key.json"))?;
+    remove_file_if_present(&root.join("vault.json"))?;
+
+    let store = Store::open(root.to_path_buf())?;
+    write_json(&store.root.join("topologies").join("index.json"), &Vec::<TopologyRecord>::new())?;
+    Ok(report)
+}
+
+fn count_files(dir: &Path, extension: &str, skip_name: Option<&str>) -> Result<usize, String> {
+    if !dir.is_dir() {
+        return Ok(0);
+    }
+    let mut count = 0;
+    let entries = fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        if skip_name.is_some_and(|skip| path.file_name().and_then(|name| name.to_str()) == Some(skip))
+        {
+            continue;
+        }
+        if path.extension().and_then(|ext| ext.to_str()) == Some(extension) {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+fn count_nested_files(dir: &Path, extension: &str) -> Result<usize, String> {
+    if !dir.is_dir() {
+        return Ok(0);
+    }
+    let mut count = 0;
+    let entries = fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+        let path = entry.path();
+        if path.is_dir() {
+            count += count_files(&path, extension, None)?;
+        }
+    }
+    Ok(count)
+}
+
+fn remove_dir_if_present(path: &Path) -> Result<(), String> {
+    if path.is_dir() {
+        fs::remove_dir_all(path).map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn remove_file_if_present(path: &Path) -> Result<(), String> {
+    if path.is_file() {
+        fs::remove_file(path).map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+pub fn parse_authorities(values: &[String]) -> Result<Vec<PeerId>, String> {
+    let mut authorities = Vec::new();
+    for raw in values {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        authorities.push(
+            nym_blind_sdk::parse_peer_id_hex(trimmed)
+                .map_err(|e| format!("trust authority {trimmed}: {e}"))?,
+        );
+    }
+    Ok(authorities)
+}
+
+fn read_json_or<T: for<'de> Deserialize<'de>>(path: &Path, fallback: T) -> Result<T, String> {
+    if !path.is_file() {
+        return Ok(fallback);
+    }
+    let raw = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    serde_json::from_str(&raw).map_err(|e| format!("invalid {}: {e}", path.display()))
+}
+
+fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    let raw = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    vault::atomic_write_private(path, raw.as_bytes())
+}
+
+pub fn sort_messages(messages: &mut [StoredMessage]) {
+    messages.sort_by(|a, b| a.sent_at_ms.cmp(&b.sent_at_ms).then_with(|| a.id.cmp(&b.id)));
+}
+
+pub fn toggle_reaction_map(
+    reactions: &mut BTreeMap<String, Vec<String>>,
+    emoji: &str,
+    actor_peer_id: &str,
+    remove: bool,
+) {
+    if remove {
+        if let Some(actors) = reactions.get_mut(emoji) {
+            actors.retain(|p| p != actor_peer_id);
+            if actors.is_empty() {
+                reactions.remove(emoji);
+            }
+        }
+    } else {
+        let actors = reactions.entry(emoji.to_string()).or_default();
+        if !actors.iter().any(|p| p == actor_peer_id) {
+            actors.push(actor_peer_id.to_string());
+            actors.sort();
+        }
+    }
+}
+
+fn normalize_contact(contact: &mut Contact) {
+    if contact.name.trim().is_empty() {
+        contact.name = contact.peer_id.clone();
+    }
+    if !contact.saved && contact.name != contact.peer_id {
+        contact.saved = true;
+    }
+}
+
+pub fn unread_count(messages: &[StoredMessage], last_read_ms: u64) -> usize {
+    messages
+        .iter()
+        .filter(|message| !message.outbound && message.effective_unread_ms() > last_read_ms)
+        .count()
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{sort_messages, StoredMessage};
+
+    fn message(id: &str, text: &str, outbound: bool, sent_at_ms: u64) -> StoredMessage {
+        StoredMessage {
+            id: id.to_string(),
+            peer_id: "peer".to_string(),
+            text: text.to_string(),
+            outbound,
+            sent_at_ms,
+            received_at_ms: 0,
+            status: "delivered".to_string(),
+            kind: "text".to_string(),
+            reply_to: None,
+            reactions: std::collections::BTreeMap::new(),
+            attachment: None,
+        }
+    }
+
+    #[test]
+    fn late_follow_up_stays_under_the_earlier_send() {
+        let mut messages = vec![
+            message("1", "are you satoshi right ?", false, 100),
+            message("2", "yeah, I am", true, 300),
+            message("3", "??", false, 200),
+        ];
+        sort_messages(&mut messages);
+        let texts: Vec<_> = messages.iter().map(|message| message.text.as_str()).collect();
+        assert_eq!(texts, ["are you satoshi right ?", "??", "yeah, I am"]);
+    }
+
+    #[test]
+    fn unread_counts_only_later_incoming_messages() {
+        let messages = vec![
+            message("1", "hey", false, 100),
+            message("2", "hi", true, 150),
+            message("3", "??", false, 200),
+        ];
+        assert_eq!(super::unread_count(&messages, 100), 1);
+        assert_eq!(super::unread_count(&messages, 200), 0);
+    }
+
+    #[test]
+    fn destroy_removes_topologies_identities_contacts_and_messages() {
+        let root = std::env::temp_dir().join(format!(
+            "nyxser-destroy-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = super::Store::open(root.clone()).unwrap();
+        std::fs::write(root.join("topologies").join("one.json"), "{}").unwrap();
+        std::fs::write(root.join("topologies").join("index.json"), "[]").unwrap();
+        std::fs::write(root.join("identities").join("peer.key.json"), "{}").unwrap();
+        std::fs::write(root.join("contacts").join("peer.json"), "[]").unwrap();
+        std::fs::create_dir_all(root.join("messages").join("local")).unwrap();
+        std::fs::write(
+            root.join("messages").join("local").join("remote.jsonl"),
+            "{}\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("reads").join("local.json"), "{}").unwrap();
+        std::fs::write(root.join("remember.json"), "{}").unwrap();
+        std::fs::write(root.join("settings.json"), "{}").unwrap();
+        std::fs::write(root.join("keep.txt"), "keep").unwrap();
+
+        let report = super::destroy_messenger_data(&root).unwrap();
+        assert_eq!(report.topologies, 1);
+        assert_eq!(report.identities, 1);
+        assert_eq!(report.contacts, 1);
+        assert_eq!(report.conversations, 1);
+        assert!(store.topologies().unwrap().is_empty());
+        assert!(!root.join("identities").join("peer.key.json").exists());
+        assert!(!root.join("contacts").join("peer.json").exists());
+        assert!(!root.join("messages").join("local").join("remote.jsonl").exists());
+        assert!(!root.join("remember.json").exists());
+        assert!(root.join("settings.json").is_file());
+        assert!(root.join("keep.txt").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn master_key_encrypts_contacts_and_messages_until_unlock() {
+        let root = std::env::temp_dir().join(format!(
+            "nyxser-vault-store-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = super::Store::open(root.clone()).unwrap();
+        store.vault_skip().unwrap();
+        let local = "aa".repeat(32);
+        let remote = "bb".repeat(32);
+        store
+            .save_contact(&local, &remote, "john")
+            .unwrap();
+        store
+            .append_message(
+                &local,
+                &super::StoredMessage {
+                    id: "1".to_string(),
+                    peer_id: remote.clone(),
+                    text: "hello".to_string(),
+                    outbound: true,
+                    sent_at_ms: 10,
+                    received_at_ms: 10,
+                    status: "delivered".to_string(),
+                    kind: "text".to_string(),
+                    reply_to: None,
+                    reactions: std::collections::BTreeMap::new(),
+                    attachment: None,
+                },
+            )
+            .unwrap();
+
+        let locked_root = root.clone();
+        let _ = std::fs::remove_file(locked_root.join("vault.json"));
+        let store = super::Store::open(root.clone()).unwrap();
+        store.vault_enable("master-key", "master-key").unwrap();
+        let contact_raw = std::fs::read(root.join("contacts").join(format!("{local}.json"))).unwrap();
+        let message_raw = std::fs::read(
+            root.join("messages")
+                .join(&local)
+                .join(format!("{remote}.jsonl")),
+        )
+        .unwrap();
+        assert!(contact_raw.starts_with(b"NYX1"));
+        assert!(message_raw.starts_with(b"NYX1"));
+        assert!(!String::from_utf8_lossy(&contact_raw).contains("john"));
+        assert!(!String::from_utf8_lossy(&message_raw).contains("hello"));
+
+        let reopened = super::Store::open(root.clone()).unwrap();
+        assert_eq!(reopened.vault_status().unwrap().state, "locked");
+        assert!(reopened.contacts(&local).is_err());
+        assert!(reopened.vault_unlock("wrong-key-value").is_err());
+        reopened.vault_unlock("master-key").unwrap();
+        assert_eq!(reopened.contacts(&local).unwrap()[0].name, "john");
+        assert_eq!(reopened.messages(&local, &remote).unwrap()[0].text, "hello");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn deduplicates_message_ids_clamps_spoofed_timestamps_and_updates_status() {
+        let root = std::env::temp_dir().join(format!(
+            "nyxser-dedup-skew-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = super::Store::open(root.clone()).unwrap();
+        store.vault_skip().unwrap();
+        let local = "11".repeat(32);
+        let remote = "22".repeat(32);
+
+        // Outbound message starts in "sending", transitions to "sent" -> "delivered",
+        // and cannot be downgraded once "delivered".
+        let outbound = super::StoredMessage {
+            id: "msg-out-1".to_string(),
+            peer_id: remote.clone(),
+            text: "ping".to_string(),
+            outbound: true,
+            sent_at_ms: 1_000,
+            received_at_ms: 1_000,
+            status: "sending".to_string(),
+            kind: "text".to_string(),
+            reply_to: None,
+            reactions: std::collections::BTreeMap::new(),
+            attachment: None,
+        };
+        assert!(store.upsert_message(&local, &outbound).unwrap());
+        assert!(!store.upsert_message(&local, &outbound).unwrap());
+        assert_eq!(
+            store
+                .update_message_status(&local, &remote, "msg-out-1", "sent")
+                .unwrap()
+                .unwrap()
+                .status,
+            "sent"
+        );
+        assert_eq!(
+            store
+                .update_message_status(&local, &remote, "msg-out-1", "delivered")
+                .unwrap()
+                .unwrap()
+                .status,
+            "delivered"
+        );
+        assert_eq!(
+            store
+                .update_message_status(&local, &remote, "msg-out-1", "failed")
+                .unwrap()
+                .unwrap()
+                .status,
+            "delivered"
+        );
+
+        // Spoofed future sent_at_ms (u64::MAX) is clamped, and lagging peer clock
+        // (sent_at_ms = 500 < last_read = 1_000) still counts as unread via received_at_ms = 1_200!
+        let clamped = super::clamp_remote_sent_at_ms(u64::MAX, 1_100);
+        assert_eq!(clamped, 1_100 + super::MAX_FUTURE_SKEW_MS);
+
+        let lagging_incoming = super::StoredMessage {
+            id: "msg-in-lag".to_string(),
+            peer_id: remote.clone(),
+            text: "my clock is behind".to_string(),
+            outbound: false,
+            sent_at_ms: 500,
+            received_at_ms: 1_200,
+            status: "delivered".to_string(),
+            kind: "text".to_string(),
+            reply_to: None,
+            reactions: std::collections::BTreeMap::new(),
+            attachment: None,
+        };
+        assert!(store.upsert_message(&local, &lagging_incoming).unwrap());
+        let msgs = store.messages(&local, &remote).unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(super::unread_count(&msgs, 1_000), 1);
+        assert_eq!(super::unread_count(&msgs, 1_200), 0);
+
+        // Verify delete_topology removes both the stored manifest copy and its index entry.
+        let topo_file = root.join("topologies").join("t1.json");
+        std::fs::write(&topo_file, "{}").unwrap();
+        let idx = vec![super::TopologyRecord {
+            id: "t1".to_string(),
+            name: "live_topology.json".to_string(),
+            path: topo_file.display().to_string(),
+            relays: 4,
+            imported_at_ms: 1_000,
+            epoch_id: 1,
+            fingerprint: "ab".repeat(32),
+        }];
+        store
+            .write_protected_json(&root.join("topologies").join("index.json"), &idx)
+            .unwrap();
+        assert_eq!(store.topologies().unwrap().len(), 1);
+        store.delete_topology("t1").unwrap();
+        assert!(store.topologies().unwrap().is_empty());
+        assert!(!topo_file.exists());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = std::fs::metadata(&root).unwrap().permissions().mode() & 0o777;
+            let msg_path = root
+                .join("messages")
+                .join(&local)
+                .join(format!("{remote}.jsonl"));
+            let file_mode = std::fs::metadata(&msg_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+        }
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
