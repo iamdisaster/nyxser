@@ -287,12 +287,29 @@ A leftover `identity.key.json` at the data-directory root is from an older layou
 
 ## Start relays, sign a topology, then open Nyxser
 
-Nyxser does not start relays. Start at least 4 relays, sign a topology from their live log lines, then launch Nyxser and import that file.
+Nyxser does not start relays.
 
-Build the relay and signing tools from the `nym-blind-transport` repository:
+If you already have a signed topology file, you do not need to start relays. The relays listed in that topology must already be running. Launch Nyxser and import the topology file.
+
+If you do not have a topology, download and compile `nym-blind`, start at least 4 relays, then sign a topology from their live log lines.
+
+`nym-blind` needs Rust 1.81 or newer, and network access to the live Nym mixnet. Clone the repository and build the relay and signing tools:
 
 ```bash
+git clone https://github.com/iamdisaster/nym-blind.git
+cd nym-blind
 cargo build --release -p relay -p nym-blind-cli
+```
+
+That produces:
+
+```text
+./target/release/nym-blind
+./target/release/blind_relay
+./target/release/keygen
+./target/release/sign_topology
+./target/release/merge_topology
+./target/release/verify_topology
 ```
 
 Relay commands are in `crates/relay/relay.md`. Topology signing is in `crates/nym-blind-cli/cli.md`.
@@ -330,13 +347,13 @@ Wait until each log contains `READY`. Then sign the topology from those logs:
 Then launch Nyxser and import `live_topology.json`.
 
 ```bash
-./src-tauri/target/debug/nyxser
+./src-tauri/target/debug/nyxser --datadir satoshi
 ```
 
 Start a second Nyxser with its own data directory if both messengers run on the same computer:
 
 ```bash
-./src-tauri/target/debug/nyxser --datadir /path/to/second-nyxser
+./src-tauri/target/debug/nyxser --datadir hal
 ```
 
 Stop relays with `pkill -x blind_relay`. Find Nyxser with `pgrep -x nyxser`.
