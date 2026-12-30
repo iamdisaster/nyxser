@@ -292,7 +292,7 @@
             <div class="stage-hero-copy">
               <span class="eyebrow">Step 01 · Split-Path Network</span>
               <h1>Choose a Relay Topology</h1>
-              <p>Select an M-of-N signed relay manifest (≥ 4 blind relays) so outbound and inbound mixnet paths remain strictly disjoint.</p>
+              <p>Import a signed M-of-N manifest or an unsigned topology snapshot with at least 4 blind relays, so outbound and inbound mixnet paths stay disjoint.</p>
             </div>
             <div class="stage-hero-actions">
               <button id="browse-topology" type="button" class="action-pill primary-pill">
@@ -308,8 +308,8 @@
 
           <!-- Collapsible manual path bar for CLI / power users -->
           <form id="form-import-topology" class="path-drawer hidden">
-            <input id="topology-path" type="text" class="mono-input" placeholder="/path/to/live_topology.json" spellcheck="false" />
-            <button id="import-topology" type="submit" class="ghost accent sm">Verify &amp; Import</button>
+            <input id="topology-path" type="text" class="mono-input" placeholder="/path/to/topology.json" spellcheck="false" />
+            <button id="import-topology" type="submit" class="ghost accent sm">Import</button>
             <button id="close-topo-path" type="button" class="mini-close" aria-label="Close path input">
               <svg><use href="#i-close"/></svg>
             </button>
@@ -331,7 +331,7 @@
               <div class="diag-node">Peer</div>
             </div>
             <h3>No relay topology imported yet</h3>
-            <p>Import a signed <code>topology.json</code> listing at least 4 running blind relays. Both chat participants must use the same manifest.</p>
+            <p>Import a signed or unsigned <code>topology.json</code> listing at least 4 running blind relays. Both chat participants must use the same file.</p>
             <div class="hero-empty-btns">
               <button id="empty-browse-topology" type="button" class="cta-btn">
                 <svg><use href="#i-upload"/></svg>
@@ -350,7 +350,7 @@
         <div class="dock-inner">
           <div class="dock-meta">
             <span class="dock-dot"></span>
-            <span id="topology-dock-summary">Select or import a signed topology to continue.</span>
+            <span id="topology-dock-summary">Select or import a topology to continue.</span>
           </div>
           <div class="dock-actions">
             <button id="topology-next" type="button" class="cta-btn" disabled>

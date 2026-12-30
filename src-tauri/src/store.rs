@@ -7,7 +7,8 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nym_blind_sdk::{
-    load_manifest, verify_manifest, IdentityKeypair, KeyFile, PeerId, SignedTopologyManifest,
+    load_unsigned_topology_json, unsigned_topology_to_json, verify_manifest, EpochTopology,
+    IdentityKeypair, KeyFile, PeerId, SignedTopologyManifest,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -27,6 +28,10 @@ pub fn default_message_kind() -> String {
 
 pub fn default_traffic_mode() -> String {
     "interactive".to_string()
+}
+
+pub fn default_signed_topology() -> bool {
+    true
 }
 
 pub fn clamp_remote_sent_at_ms(remote_sent_at_ms: u64, local_now_ms: u64) -> u64 {
@@ -127,6 +132,16 @@ pub struct TopologyRecord {
     pub epoch_id: u64,
     #[serde(default)]
     pub fingerprint: String,
+    #[serde(default = "default_signed_topology")]
+    pub signed: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct LoadedTopology {
+    pub topology: EpochTopology,
+    pub signed: bool,
+    pub epoch_id: u64,
+    pub fingerprint: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -217,7 +232,13 @@ impl Store {
     }
 
     pub fn vault_status(&self) -> Result<VaultStatus, String> {
-        vault::status(&self.root, self.key.lock().map_err(|_| "vault lock poisoned".to_string())?.is_some())
+        vault::status(
+            &self.root,
+            self.key
+                .lock()
+                .map_err(|_| "vault lock poisoned".to_string())?
+                .is_some(),
+        )
     }
 
     pub fn vault_skip(&self) -> Result<VaultStatus, String> {
@@ -227,20 +248,30 @@ impl Store {
 
     pub fn vault_enable(&self, master_key: &str, confirm: &str) -> Result<VaultStatus, String> {
         let key = vault::create(&self.root, master_key, confirm)?;
-        *self.key.lock().map_err(|_| "vault lock poisoned".to_string())? = Some(key);
+        *self
+            .key
+            .lock()
+            .map_err(|_| "vault lock poisoned".to_string())? = Some(key);
         self.encrypt_existing()?;
         self.vault_status()
     }
 
     pub fn vault_unlock(&self, master_key: &str) -> Result<VaultStatus, String> {
         let key = vault::unlock(&self.root, master_key)?;
-        *self.key.lock().map_err(|_| "vault lock poisoned".to_string())? = Some(key);
+        *self
+            .key
+            .lock()
+            .map_err(|_| "vault lock poisoned".to_string())? = Some(key);
         self.vault_status()
     }
 
-    pub fn load_stored_manifest(&self, path: &str) -> Result<SignedTopologyManifest, String> {
+    pub fn load_stored_topology(
+        &self,
+        path: &str,
+        settings: &Settings,
+    ) -> Result<LoadedTopology, String> {
         let raw = self.read_protected_text(Path::new(path))?;
-        SignedTopologyManifest::from_json(&raw).map_err(|e| format!("topology: {e}"))
+        load_topology_json(&raw, settings)
     }
 
     fn ensure_dirs(&self) -> Result<(), String> {
@@ -279,10 +310,11 @@ impl Store {
             self.read_protected_json(&self.root.join("topologies").join("index.json"), Vec::new())?;
         for record in &mut records {
             if record.fingerprint.is_empty() && Path::new(&record.path).is_file() {
-                if let Ok(manifest) = self.load_stored_manifest(&record.path) {
-                    if let Ok(fp) = manifest.canonical_fingerprint_hex() {
-                        record.epoch_id = manifest.epoch_id;
-                        record.fingerprint = fp;
+                if let Ok(raw) = self.read_protected_text(Path::new(&record.path)) {
+                    if let Some((signed, epoch_id, fingerprint)) = inspect_topology_meta(&raw) {
+                        record.signed = signed;
+                        record.epoch_id = epoch_id;
+                        record.fingerprint = fingerprint;
                     }
                 }
             }
@@ -290,22 +322,28 @@ impl Store {
         Ok(records)
     }
 
-    pub fn import_topology(&self, source: &str, settings: &Settings) -> Result<TopologyRecord, String> {
+    pub fn import_topology(
+        &self,
+        source: &str,
+        settings: &Settings,
+    ) -> Result<TopologyRecord, String> {
         let source_path = PathBuf::from(source.trim());
         if !source_path.is_file() {
-            return Err(format!("topology file not found: {}", source_path.display()));
+            return Err(format!(
+                "topology file not found: {}",
+                source_path.display()
+            ));
         }
-        let manifest = load_manifest(&source_path).map_err(|e| format!("topology: {e}"))?;
-        let authorities = parse_authorities(&settings.trust_authorities)?;
-        let verified = verify_manifest(&manifest, &authorities, settings.effective_min_threshold())
-            .map_err(|e| format!("topology verification failed: {e}"))?;
-        if verified.len() < 4 {
+        let raw = fs::read(&source_path).map_err(|e| format!("cannot import topology: {e}"))?;
+        let text = String::from_utf8(raw.clone())
+            .map_err(|_| "topology: file is not UTF-8 JSON".to_string())?;
+        let loaded = load_topology_json(&text, settings)?;
+        if loaded.topology.len() < 4 {
             return Err("topology must list at least 4 relays".to_string());
         }
 
         let id = Uuid::new_v4().to_string();
         let dest = self.root.join("topologies").join(format!("{id}.json"));
-        let raw = fs::read(&source_path).map_err(|e| format!("cannot import topology: {e}"))?;
         self.write_protected(&dest, &raw)?;
         let name = source_path
             .file_name()
@@ -316,12 +354,11 @@ impl Store {
             id,
             name,
             path: dest.display().to_string(),
-            relays: verified.len(),
+            relays: loaded.topology.len(),
             imported_at_ms: now_ms(),
-            epoch_id: manifest.epoch_id,
-            fingerprint: manifest
-                .canonical_fingerprint_hex()
-                .map_err(|e| format!("topology fingerprint: {e}"))?,
+            epoch_id: loaded.epoch_id,
+            fingerprint: loaded.fingerprint,
+            signed: loaded.signed,
         };
         let mut index = self.topologies()?;
         index.push(record.clone());
@@ -436,7 +473,10 @@ impl Store {
         name: Option<&str>,
     ) -> Result<Contact, String> {
         let mut contacts = self.contacts(local_peer_id)?;
-        if let Some(existing) = contacts.iter_mut().find(|contact| contact.peer_id == peer_id) {
+        if let Some(existing) = contacts
+            .iter_mut()
+            .find(|contact| contact.peer_id == peer_id)
+        {
             if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
                 existing.name = name.to_string();
                 existing.saved = true;
@@ -472,7 +512,10 @@ impl Store {
             return Err("contact name is empty".to_string());
         }
         let mut contacts = self.contacts(local_peer_id)?;
-        if let Some(existing) = contacts.iter_mut().find(|contact| contact.peer_id == peer_id) {
+        if let Some(existing) = contacts
+            .iter_mut()
+            .find(|contact| contact.peer_id == peer_id)
+        {
             existing.name = name.to_string();
             existing.saved = true;
             let contact = existing.clone();
@@ -521,11 +564,22 @@ impl Store {
         self.save_reads(local_peer_id, &reads)
     }
 
-    pub fn reads(&self, local_peer_id: &str) -> Result<std::collections::HashMap<String, u64>, String> {
-        self.read_protected_json(&self.reads_path(local_peer_id), std::collections::HashMap::new())
+    pub fn reads(
+        &self,
+        local_peer_id: &str,
+    ) -> Result<std::collections::HashMap<String, u64>, String> {
+        self.read_protected_json(
+            &self.reads_path(local_peer_id),
+            std::collections::HashMap::new(),
+        )
     }
 
-    pub fn mark_read(&self, local_peer_id: &str, peer_id: &str, sent_at_ms: u64) -> Result<(), String> {
+    pub fn mark_read(
+        &self,
+        local_peer_id: &str,
+        peer_id: &str,
+        sent_at_ms: u64,
+    ) -> Result<(), String> {
         let mut reads = self.reads(local_peer_id)?;
         let current = reads.get(peer_id).copied().unwrap_or(0);
         if sent_at_ms >= current {
@@ -544,15 +598,25 @@ impl Store {
     }
 
     fn reads_path(&self, local_peer_id: &str) -> PathBuf {
-        self.root.join("reads").join(format!("{local_peer_id}.json"))
+        self.root
+            .join("reads")
+            .join(format!("{local_peer_id}.json"))
     }
 
     #[cfg(test)]
-    pub fn append_message(&self, local_peer_id: &str, message: &StoredMessage) -> Result<(), String> {
+    pub fn append_message(
+        &self,
+        local_peer_id: &str,
+        message: &StoredMessage,
+    ) -> Result<(), String> {
         self.upsert_message(local_peer_id, message).map(|_| ())
     }
 
-    pub fn upsert_message(&self, local_peer_id: &str, message: &StoredMessage) -> Result<bool, String> {
+    pub fn upsert_message(
+        &self,
+        local_peer_id: &str,
+        message: &StoredMessage,
+    ) -> Result<bool, String> {
         let dir = self.root.join("messages").join(local_peer_id);
         vault::ensure_private_dir(&dir)?;
         let path = dir.join(format!("{}.jsonl", message.peer_id));
@@ -735,7 +799,11 @@ impl Store {
         self.write_protected(path, raw.as_bytes())
     }
 
-    pub fn messages(&self, local_peer_id: &str, peer_id: &str) -> Result<Vec<StoredMessage>, String> {
+    pub fn messages(
+        &self,
+        local_peer_id: &str,
+        peer_id: &str,
+    ) -> Result<Vec<StoredMessage>, String> {
         let path = self
             .root
             .join("messages")
@@ -782,7 +850,8 @@ impl Store {
                 .map(|contact| contact.name.clone())
                 .unwrap_or_else(|| peer_id.to_string());
             for message in self.messages(local_peer_id, peer_id)? {
-                if message.text.to_lowercase().contains(&query) || name.to_lowercase().contains(&query)
+                if message.text.to_lowercase().contains(&query)
+                    || name.to_lowercase().contains(&query)
                 {
                     hits.push(SearchHit {
                         peer_id: message.peer_id,
@@ -891,7 +960,8 @@ impl Store {
             files.push(legacy);
         }
         for path in files {
-            let raw = fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            let raw =
+                fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
             if vault::is_sealed(&raw) {
                 continue;
             }
@@ -922,7 +992,8 @@ fn keypair_from_json(raw: &str) -> Result<IdentityKeypair, String> {
     let parsed: KeyFile =
         serde_json::from_str(raw).map_err(|e| format!("invalid identity file: {e}"))?;
     let seed = Zeroizing::new(
-        hex::decode(parsed.secret_seed.trim()).map_err(|_| "invalid identity secret".to_string())?,
+        hex::decode(parsed.secret_seed.trim())
+            .map_err(|_| "invalid identity secret".to_string())?,
     );
     let seed_arr: [u8; 32] = seed
         .as_slice()
@@ -970,7 +1041,10 @@ pub fn destroy_messenger_data(root: &Path) -> Result<DestroyReport, String> {
     remove_file_if_present(&root.join("vault.json"))?;
 
     let store = Store::open(root.to_path_buf())?;
-    write_json(&store.root.join("topologies").join("index.json"), &Vec::<TopologyRecord>::new())?;
+    write_json(
+        &store.root.join("topologies").join("index.json"),
+        &Vec::<TopologyRecord>::new(),
+    )?;
     Ok(report)
 }
 
@@ -986,7 +1060,8 @@ fn count_files(dir: &Path, extension: &str, skip_name: Option<&str>) -> Result<u
         if !path.is_file() {
             continue;
         }
-        if skip_name.is_some_and(|skip| path.file_name().and_then(|name| name.to_str()) == Some(skip))
+        if skip_name
+            .is_some_and(|skip| path.file_name().and_then(|name| name.to_str()) == Some(skip))
         {
             continue;
         }
@@ -1027,6 +1102,63 @@ fn remove_file_if_present(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub fn topology_looks_signed(raw: &str) -> Result<bool, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| format!("topology: {e}"))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| "topology: JSON must be an object".to_string())?;
+    Ok(object.contains_key("threshold_m")
+        || object.contains_key("authority_pubkeys")
+        || object.contains_key("signatures"))
+}
+
+fn unsigned_fingerprint(topology: &EpochTopology) -> Result<String, String> {
+    let json =
+        unsigned_topology_to_json(topology).map_err(|e| format!("topology fingerprint: {e}"))?;
+    Ok(blake3::hash(json.as_bytes()).to_hex().to_string())
+}
+
+fn inspect_topology_meta(raw: &str) -> Option<(bool, u64, String)> {
+    if topology_looks_signed(raw).ok()? {
+        let manifest = SignedTopologyManifest::from_json(raw).ok()?;
+        let fingerprint = manifest.canonical_fingerprint_hex().ok()?;
+        Some((true, manifest.epoch_id, fingerprint))
+    } else {
+        let topology = load_unsigned_topology_json(raw).ok()?;
+        let fingerprint = unsigned_fingerprint(&topology).ok()?;
+        Some((false, topology.epoch_id(), fingerprint))
+    }
+}
+
+pub fn load_topology_json(raw: &str, settings: &Settings) -> Result<LoadedTopology, String> {
+    if topology_looks_signed(raw)? {
+        let manifest =
+            SignedTopologyManifest::from_json(raw).map_err(|e| format!("topology: {e}"))?;
+        let authorities = parse_authorities(&settings.trust_authorities)?;
+        let topology = verify_manifest(&manifest, &authorities, settings.effective_min_threshold())
+            .map_err(|e| format!("topology verification failed: {e}"))?;
+        let fingerprint = manifest
+            .canonical_fingerprint_hex()
+            .map_err(|e| format!("topology fingerprint: {e}"))?;
+        Ok(LoadedTopology {
+            topology,
+            signed: true,
+            epoch_id: manifest.epoch_id,
+            fingerprint,
+        })
+    } else {
+        let topology = load_unsigned_topology_json(raw).map_err(|e| format!("topology: {e}"))?;
+        let fingerprint = unsigned_fingerprint(&topology)?;
+        Ok(LoadedTopology {
+            epoch_id: topology.epoch_id(),
+            fingerprint,
+            signed: false,
+            topology,
+        })
+    }
+}
+
 pub fn parse_authorities(values: &[String]) -> Result<Vec<PeerId>, String> {
     let mut authorities = Vec::new();
     for raw in values {
@@ -1046,7 +1178,8 @@ fn read_json_or<T: for<'de> Deserialize<'de>>(path: &Path, fallback: T) -> Resul
     if !path.is_file() {
         return Ok(fallback);
     }
-    let raw = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let raw =
+        fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     serde_json::from_str(&raw).map_err(|e| format!("invalid {}: {e}", path.display()))
 }
 
@@ -1056,7 +1189,11 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
 }
 
 pub fn sort_messages(messages: &mut [StoredMessage]) {
-    messages.sort_by(|a, b| a.sent_at_ms.cmp(&b.sent_at_ms).then_with(|| a.id.cmp(&b.id)));
+    messages.sort_by(|a, b| {
+        a.sent_at_ms
+            .cmp(&b.sent_at_ms)
+            .then_with(|| a.id.cmp(&b.id))
+    });
 }
 
 pub fn toggle_reaction_map(
@@ -1132,7 +1269,10 @@ mod tests {
             message("3", "??", false, 200),
         ];
         sort_messages(&mut messages);
-        let texts: Vec<_> = messages.iter().map(|message| message.text.as_str()).collect();
+        let texts: Vec<_> = messages
+            .iter()
+            .map(|message| message.text.as_str())
+            .collect();
         assert_eq!(texts, ["are you satoshi right ?", "??", "yeah, I am"]);
     }
 
@@ -1180,7 +1320,11 @@ mod tests {
         assert!(store.topologies().unwrap().is_empty());
         assert!(!root.join("identities").join("peer.key.json").exists());
         assert!(!root.join("contacts").join("peer.json").exists());
-        assert!(!root.join("messages").join("local").join("remote.jsonl").exists());
+        assert!(!root
+            .join("messages")
+            .join("local")
+            .join("remote.jsonl")
+            .exists());
         assert!(!root.join("remember.json").exists());
         assert!(root.join("settings.json").is_file());
         assert!(root.join("keep.txt").is_file());
@@ -1200,9 +1344,7 @@ mod tests {
         store.vault_skip().unwrap();
         let local = "aa".repeat(32);
         let remote = "bb".repeat(32);
-        store
-            .save_contact(&local, &remote, "john")
-            .unwrap();
+        store.save_contact(&local, &remote, "john").unwrap();
         store
             .append_message(
                 &local,
@@ -1226,7 +1368,8 @@ mod tests {
         let _ = std::fs::remove_file(locked_root.join("vault.json"));
         let store = super::Store::open(root.clone()).unwrap();
         store.vault_enable("master-key", "master-key").unwrap();
-        let contact_raw = std::fs::read(root.join("contacts").join(format!("{local}.json"))).unwrap();
+        let contact_raw =
+            std::fs::read(root.join("contacts").join(format!("{local}.json"))).unwrap();
         let message_raw = std::fs::read(
             root.join("messages")
                 .join(&local)
@@ -1339,6 +1482,7 @@ mod tests {
             imported_at_ms: 1_000,
             epoch_id: 1,
             fingerprint: "ab".repeat(32),
+            signed: true,
         }];
         store
             .write_protected_json(&root.join("topologies").join("index.json"), &idx)
@@ -1361,6 +1505,133 @@ mod tests {
             assert_eq!(file_mode, 0o600);
         }
 
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn temp_store(prefix: &str) -> (std::path::PathBuf, super::Store) {
+        let root = std::env::temp_dir().join(format!(
+            "{prefix}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = super::Store::open(root.clone()).unwrap();
+        store.vault_skip().unwrap();
+        (root, store)
+    }
+
+    fn unsigned_json(relay_count: usize) -> String {
+        let relays: Vec<String> = (0..relay_count)
+            .map(|i| {
+                format!(
+                    r#"{{ "relay_id": "{id}", "address": "nym-unsigned-{i}.example" }}"#,
+                    id = format!("{:02x}", i + 1).repeat(32)
+                )
+            })
+            .collect();
+        format!(
+            r#"{{
+                "epoch_id": 7,
+                "epoch_seed": "{seed}",
+                "relays": [{relays}]
+            }}"#,
+            seed = "42".repeat(32),
+            relays = relays.join(",")
+        )
+    }
+
+    #[test]
+    fn import_accepts_unsigned_topology_with_four_relays() {
+        let (root, store) = temp_store("nyxser-unsigned-import");
+        let path = root.join("unsigned_topology.json");
+        std::fs::write(&path, unsigned_json(4)).unwrap();
+        let record = store
+            .import_topology(path.to_str().unwrap(), &super::Settings::default())
+            .unwrap();
+        assert!(!record.signed);
+        assert_eq!(record.relays, 4);
+        assert_eq!(record.epoch_id, 7);
+        assert_eq!(record.fingerprint.len(), 64);
+        let loaded = store
+            .load_stored_topology(&record.path, &super::Settings::default())
+            .unwrap();
+        assert!(!loaded.signed);
+        assert_eq!(loaded.topology.len(), 4);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn import_rejects_unsigned_topology_with_three_relays() {
+        let (root, store) = temp_store("nyxser-unsigned-short");
+        let path = root.join("unsigned_topology.json");
+        std::fs::write(&path, unsigned_json(3)).unwrap();
+        let err = store
+            .import_topology(path.to_str().unwrap(), &super::Settings::default())
+            .unwrap_err();
+        assert_eq!(err, "topology must list at least 4 relays");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn signed_fields_are_not_loaded_as_unsigned() {
+        let raw = format!(
+            r#"{{
+                "epoch_id": 7,
+                "epoch_seed": "{seed}",
+                "relays": [{{ "relay_id": "{id}", "address": "nym-a.example" }}],
+                "threshold_m": 1,
+                "signatures": []
+            }}"#,
+            seed = "42".repeat(32),
+            id = "11".repeat(32)
+        );
+        assert!(super::topology_looks_signed(&raw).unwrap());
+        let err = super::load_topology_json(&raw, &super::Settings::default()).unwrap_err();
+        assert!(err.starts_with("topology:") || err.starts_with("topology verification failed:"));
+    }
+
+    #[test]
+    fn import_still_verifies_signed_topology() {
+        use nym_blind_sdk::{create_signed_manifest, relay_descriptor, EpochSeed, IdentityKeypair};
+        use rand::rngs::OsRng;
+
+        let (root, store) = temp_store("nyxser-signed-import");
+        let authority = IdentityKeypair::generate(&mut OsRng);
+        let relays = (0..4)
+            .map(|i| {
+                relay_descriptor(
+                    nym_blind_sdk::RelayId::from_bytes([i + 1; 32]),
+                    format!("nym-signed-{i}.example"),
+                )
+            })
+            .collect();
+        let manifest = create_signed_manifest(
+            3,
+            EpochSeed::from_bytes([0x42; 32]),
+            relays,
+            1,
+            &[authority.peer_id()],
+            &[&authority],
+        )
+        .unwrap();
+        let path = root.join("live_topology.json");
+        std::fs::write(&path, manifest.to_json_pretty().unwrap()).unwrap();
+        let record = store
+            .import_topology(path.to_str().unwrap(), &super::Settings::default())
+            .unwrap();
+        assert!(record.signed);
+        assert_eq!(record.relays, 4);
+        assert_eq!(record.epoch_id, 3);
+
+        let mut unsigned_draft = manifest.clone();
+        unsigned_draft.signatures.clear();
+        let draft_path = root.join("draft.json");
+        std::fs::write(&draft_path, unsigned_draft.to_json_pretty().unwrap()).unwrap();
+        let err = store
+            .import_topology(draft_path.to_str().unwrap(), &super::Settings::default())
+            .unwrap_err();
+        assert!(err.starts_with("topology verification failed:"));
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -259,6 +259,7 @@ function topologyMeta(topology) {
   if (!topology) return "";
   const parts = [`${topology.relays} relays`];
   if (topology.epoch_id) parts.push(`Epoch ${topology.epoch_id}`);
+  parts.push(topology.signed === false ? "unsigned" : "signed");
   return parts.join(" · ");
 }
 
@@ -274,7 +275,12 @@ async function importTopologyFromPath(rawPath) {
   state.bootstrap = await call("bootstrap");
   state.selectedTopologyId = record.id;
   renderTopologies();
-  toast(`Verified & imported ${record.name} (${record.relays} blind relays).`, "success");
+  toast(
+    record.signed === false
+      ? `Imported unsigned ${record.name} (${record.relays} blind relays).`
+      : `Verified & imported ${record.name} (${record.relays} blind relays).`,
+    "success"
+  );
 }
 
 async function pickAndImportTopology() {
@@ -333,8 +339,13 @@ function renderTopologies() {
     badges.className = "topo-badges";
 
     const verifiedBadge = document.createElement("span");
-    verifiedBadge.className = "t-badge emerald";
-    verifiedBadge.textContent = "✓ Quorum Verified";
+    if (topology.signed === false) {
+      verifiedBadge.className = "t-badge";
+      verifiedBadge.textContent = "Unsigned";
+    } else {
+      verifiedBadge.className = "t-badge emerald";
+      verifiedBadge.textContent = "✓ Quorum Verified";
+    }
     badges.appendChild(verifiedBadge);
 
     const relaysBadge = document.createElement("span");
@@ -366,7 +377,7 @@ function renderTopologies() {
       const fpText = document.createElement("div");
       fpText.className = "topo-fp-text";
       const fpLabel = document.createElement("span");
-      fpLabel.textContent = "BLAKE3  ";
+      fpLabel.textContent = topology.signed === false ? "BLAKE3 snapshot  " : "BLAKE3  ";
       const fpHex = document.createElement("strong");
       fpHex.textContent = groupedHexPreview(topology.fingerprint, 3, 2);
       fpText.append(fpLabel, fpHex);
@@ -374,7 +385,10 @@ function renderTopologies() {
       const copyFpBtn = document.createElement("button");
       copyFpBtn.type = "button";
       copyFpBtn.className = "copy-pill-btn";
-      copyFpBtn.title = "Copy full canonical BLAKE3 fingerprint";
+      copyFpBtn.title =
+        topology.signed === false
+          ? "Copy unsigned topology fingerprint"
+          : "Copy full canonical BLAKE3 fingerprint";
       const copyFpSpan = document.createElement("span");
       copyFpSpan.textContent = "Copy";
       copyFpBtn.append(svgIcon("i-copy"), copyFpSpan);
@@ -433,7 +447,7 @@ function renderTopologies() {
   if (chosen) {
     summary.textContent = `${chosen.name} · ${chosen.relays} blind relays ready (double-click card or press Continue)`;
   } else {
-    summary.textContent = "Import a signed topology manifest (≥ 4 relays) to continue.";
+    summary.textContent = "Import a signed or unsigned topology (≥ 4 relays) to continue.";
   }
   document.getElementById("topology-next").disabled = !chosen;
 }
@@ -1574,7 +1588,10 @@ function startConnectProgress(identity) {
     chipsEl.appendChild(chip);
   }
 
-  detailEl.textContent = "Verifying M-of-N topology & bootstrapping ephemeral Nym gateways…";
+  detailEl.textContent =
+    topo?.signed === false
+      ? "Loading unsigned topology & bootstrapping ephemeral Nym gateways…"
+      : "Verifying M-of-N topology & bootstrapping ephemeral Nym gateways…";
   state.connectTimer = setInterval(() => {
     const secs = Math.floor((Date.now() - state.connectStartedAt) / 1000);
     const mm = String(Math.floor(secs / 60)).padStart(2, "0");
@@ -1876,7 +1893,7 @@ document.getElementById("form-import-topology").addEventListener("submit", async
   e.preventDefault();
   const pathInput = document.getElementById("topology-path");
   if (!pathInput.value.trim()) {
-    toast("Paste a path to your signed topology JSON file.", "error");
+    toast("Paste a path to your topology JSON file.", "error");
     pathInput.focus();
     return;
   }

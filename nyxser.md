@@ -6,7 +6,7 @@ Nyxser is a messenger for desktop and Android. The desktop binary is `nyxser`. T
 
 ## What Nyxser is
 
-Nyxser is a chat client for people who already share a signed relay topology. There is no phone number, no account server, and no relay picker.
+Nyxser is a chat client for people who already share a relay topology. There is no phone number, no account server, and no relay picker.
 
 A conversation goes:
 
@@ -14,14 +14,14 @@ A conversation goes:
 Nyxser A  →  Nym mixnet  →  blind relay  →  Nym mixnet / SURB  →  Nyxser B
 ```
 
-Each side loads the same signed topology, opens a local identity, and connects to every relay listed in that topology. After that, people message each other by PeerId.
+Each side loads the same topology, opens a local identity, and connects to every relay listed in that topology. After that, people message each other by PeerId.
 
 A PeerId is the 64-hex Ed25519 identity of one messenger user. Share your PeerId so someone can start a chat with you.
 
 Nyxser keeps these jobs separate:
 
 - Relays are started outside Nyxser. See the relay guide in the `nym-blind-transport` repository, `crates/relay/relay.md`.
-- The topology is a signed JSON file that lists those relays. Both messengers must import the same file.
+- The topology is a JSON file that lists those relays. It can be a signed M-of-N manifest or an unsigned snapshot. Both messengers must import the same file.
 - The messenger only loads that topology and connects. It does not publish a new topology.
 
 The topology must list at least 4 relays. Nyxser rejects a topology with fewer relays, both at import and at connect.
@@ -46,7 +46,7 @@ Nyxser depends on `nym-blind-sdk` from the `nym-blind-transport` repository.
 Chat needs three things already in place:
 
 1. At least 4 running blind relays.
-2. A signed topology that lists those relays.
+2. A signed or unsigned topology that lists those relays.
 3. The Nyxser binary.
 
 Build Nyxser from the Nyxser repository. Tauri needs the platform WebView development libraries.
@@ -161,16 +161,18 @@ The master key is chosen once for that data directory. After setup, the first-ru
 
 After the vault is open, Nyxser shows **Choose a topology**.
 
-1. Import a signed topology file, or select one that was already imported.
+1. Import a signed or unsigned topology file, or select one that was already imported.
 2. Press **Continue**.
 
 Import copies the selected JSON into the data directory as `topologies/<uuid>.json` and lists it in `topologies/index.json`. Later connects read that copy, not the original file. Rewriting the original topology file does not change an already imported copy. Import the new file again.
 
-Nyxser does not auto-import a topology from the relay repository. Import the signed file yourself.
+Nyxser does not auto-import a topology from the relay repository. Import the file yourself.
 
-Import verifies the signature, records the epoch and canonical BLAKE3 fingerprint, and requires at least 4 relays. With empty pinned authorities, verification uses the authority set written inside the manifest. For a real deployment, pin the authority PeerIds (and an optional minimum threshold) in Settings.
+A signed manifest has `threshold_m`, `authority_pubkeys`, and `signatures`. Import verifies those signatures, records the epoch and canonical BLAKE3 fingerprint, and requires at least 4 relays. With empty pinned authorities, verification uses the authority set written inside the manifest. For a real deployment, pin the authority PeerIds (and an optional minimum threshold) in Settings.
 
-Both messengers must import the same signed topology. After ephemeral relays restart, their Nym addresses change, so the topology must be signed again and imported again.
+An unsigned snapshot has `epoch_id`, `epoch_seed`, and `relays`, and no authority fields. Import loads that snapshot without signature checks, records the epoch and a BLAKE3 fingerprint of the canonical snapshot, and still requires at least 4 relays. Optional unsigned PoW fields default to `pow_bucket_secs = 60`, `initial_time_secs = 0`, and `default_pow_bits = 8`. Pinned authorities in Settings apply only to signed files.
+
+Both messengers must import the same topology. After ephemeral relays restart, their Nym addresses change, so the topology must be written again and imported again.
 
 ## Choose an identity
 
@@ -261,7 +263,7 @@ Defaults:
 
 `nym-default` is the mode for real chat. `nym-development` is only for a local multi-process test. Messenger clients that need the stock mixnet stay on `nym-default`.
 
-Gateways must be at least 1. Pinned authorities are one authority PeerId per line. Leave the field empty to trust the authorities written inside the topology.
+Gateways must be at least 1. Pinned authorities are one authority PeerId per line. Leave the field empty to trust the authorities written inside a signed topology. Unsigned snapshots ignore pinned authorities.
 
 Settings are saved locally and used the next time you connect.
 
@@ -272,7 +274,7 @@ Under the data directory, Nyxser keeps:
 | Path | Contents |
 |---|---|
 | `topologies/index.json` | Imported topology list. |
-| `topologies/<uuid>.json` | Copied signed topology. |
+| `topologies/<uuid>.json` | Copied signed or unsigned topology. |
 | `identities/<peer_id>.key.json` | Persistent identity. Mode `0600`. |
 | `contacts/<local_peer_id>.json` | Contacts for that identity. |
 | `messages/<local_peer_id>/<peer_id>.jsonl` | Stored conversation. |
@@ -289,9 +291,9 @@ A leftover `identity.key.json` at the data-directory root is from an older layou
 
 Nyxser does not start relays.
 
-If you already have a signed topology file, you do not need to start relays. The relays listed in that topology must already be running. Launch Nyxser and import the topology file.
+If you already have a topology file, you do not need to start relays. The relays listed in that topology must already be running. Launch Nyxser and import the topology file.
 
-If you do not have a topology, download and compile `nym-blind`, start at least 4 relays, then sign a topology from their live log lines.
+If you do not have a topology, download and compile `nym-blind`, start at least 4 relays, then write a signed or unsigned topology from their live log lines.
 
 `nym-blind` needs Rust 1.81 or newer, and network access to the live Nym mixnet. Clone the repository and build the relay and signing tools:
 
@@ -360,7 +362,7 @@ Stop relays with `pkill -x blind_relay`. Find Nyxser with `pgrep -x nyxser`.
 
 ## Android
 
-The Android app uses the same topology, identity, and PeerId flow as the desktop messenger. It does not start relays. Import the same signed topology that the other messenger uses.
+The Android app uses the same topology, identity, and PeerId flow as the desktop messenger. It does not start relays. Import the same topology that the other messenger uses.
 
 Android needs JDK 17, the Android SDK, the Android NDK, and the Rust Android targets:
 
@@ -392,7 +394,7 @@ Sign that APK before installing it. Android refuses an unsigned APK and reports 
 adb install -r path/to/the-signed.apk
 ```
 
-On Android, Import Manifest and file attachments open the system file picker. Copy the signed topology onto the phone first, then import it from that picker. Nyxser stores its own copy in the app data directory.
+On Android, Import Manifest and file attachments open the system file picker. Copy the topology onto the phone first, then import it from that picker. Nyxser stores its own copy in the app data directory.
 
 A phone screen shows the chat list first. Open a conversation to read and send. Use the back arrow to return to the list.
 
@@ -405,7 +407,8 @@ On Android, Nyxser initializes the platform TLS verifier before it connects to t
 | What you see | What it means |
 |---|---|
 | `topology must list at least 4 relays` | The imported file has fewer than 4 relays. |
-| `topology verification failed` | The file is not a valid signed topology, or pinned authorities do not match. |
+| `topology verification failed` | The signed file is invalid, the signatures are incomplete, or pinned authorities do not match. |
+| `topology: ...` | The JSON is not a valid signed manifest or unsigned snapshot. |
 | `failed to connect to the relays` | The relays in the imported copy are not reachable. Re-sign and import after a relay restart. On Android, install an APK built after the platform TLS verifier is initialized. |
 | `master key required` | The data directory is locked. Enter the master key. |
 | `wrong master key` | The entered key does not open this vault. |
@@ -413,4 +416,4 @@ On Android, Nyxser initializes the platform TLS verifier before it connects to t
 | `--datadir needs a path` | `--datadir` was given without a directory. |
 | Dial or send fails | The other messenger is offline, uses a different topology, or the PeerId is wrong. |
 
-After ephemeral relays restart, an old imported topology still points at the old Nym addresses. Sign a new topology from the new relay logs and import that new file.
+After ephemeral relays restart, an old imported topology still points at the old Nym addresses. Write a new topology from the new relay logs and import that new file.

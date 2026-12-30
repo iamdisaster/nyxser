@@ -111,7 +111,7 @@ async fn pick_topology_file(app: tauri::AppHandle) -> Result<Option<String>, Str
     {
         return android_files::pick_open(
             &app,
-            "Import signed topology",
+            "Import topology",
             Some(("JSON", &["json"])),
             "topology.json",
         )
@@ -121,7 +121,7 @@ async fn pick_topology_file(app: tauri::AppHandle) -> Result<Option<String>, Str
     {
         let _ = app;
         pick_desktop_file(
-            "Import signed topology",
+            "Import topology",
             Some("JSON | *.json"),
             Some("*.json | JSON"),
         )

@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use nym_blind_sdk::mux::{MuxAcceptor, MuxConfig, MuxRole, MuxSession, MuxStream};
 use nym_blind_sdk::{
-    parse_peer_id_hex, verify_manifest, BlindListener, BlindNode, BlindStream, BlindStreamHandle,
-    IdentityKeypair, KeyFile, NymMixnetMode, RecoveryProfile, TrafficProfile,
+    parse_peer_id_hex, BlindListener, BlindNode, BlindStream, BlindStreamHandle, IdentityKeypair,
+    KeyFile, NymMixnetMode, RecoveryProfile, TrafficProfile,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
@@ -567,23 +567,24 @@ pub async fn connect_identity(
         .parse::<NymMixnetMode>()
         .map_err(|e| format!("nym mode: {e}"))?;
     let (traffic_profile, recovery_profile) = profiles_for_traffic_mode(&settings.traffic_mode);
-    let authorities = parse_authorities(&settings.trust_authorities)?;
-    let manifest = {
+    let loaded = {
         let inner = state.inner.lock().await;
-        inner.store.load_stored_manifest(&topology.path)?
+        inner.store.load_stored_topology(&topology.path, &settings)?
     };
-    let verified = verify_manifest(&manifest, &authorities, settings.effective_min_threshold())
-        .map_err(|e| format!("topology verification failed: {e}"))?;
-    if verified.len() < 4 {
+    if loaded.topology.len() < 4 {
         let mut inner = state.inner.lock().await;
         inner.identity = None;
         inner.detail = "Select an identity.".to_string();
         return Err("topology must list at least 4 relays".to_string());
     }
 
-    let node = match BlindNode::builder()
-        .identity(keypair)
-        .verified_topology(verified)
+    let builder = BlindNode::builder().identity(keypair);
+    let builder = if loaded.signed {
+        builder.verified_topology(loaded.topology)
+    } else {
+        builder.unsigned_topology(loaded.topology)
+    };
+    let node = match builder
         .nym_mode(mode)
         .traffic_profile(traffic_profile)
         .recovery_profile(recovery_profile)
