@@ -1220,7 +1220,7 @@ dependencies = [
 [[package]]
 name = "core-crypto"
 version = "1.0.0"
-source = "git+https://github.com/iamdisaster/nym-blind.git?branch=main#daa37b76cc0c1a42993b177471e90a12fd2a20e8"
+source = "git+https://github.com/iamdisaster/nym-blind.git?branch=main#6693b1f40dd36133fcf6daa51f1db9739590dde2"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -4577,7 +4577,7 @@ dependencies = [
 [[package]]
 name = "mixnet-adapter"
 version = "1.0.0"
-source = "git+https://github.com/iamdisaster/nym-blind.git?branch=main#daa37b76cc0c1a42993b177471e90a12fd2a20e8"
+source = "git+https://github.com/iamdisaster/nym-blind.git?branch=main#6693b1f40dd36133fcf6daa51f1db9739590dde2"
 dependencies = [
  "async-trait",
  "core-crypto",
@@ -4909,7 +4909,7 @@ dependencies = [
 [[package]]
 name = "nym-blind-sdk"
 version = "1.0.0"
-source = "git+https://github.com/iamdisaster/nym-blind.git?branch=main#daa37b76cc0c1a42993b177471e90a12fd2a20e8"
+source = "git+https://github.com/iamdisaster/nym-blind.git?branch=main#6693b1f40dd36133fcf6daa51f1db9739590dde2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -7609,7 +7609,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "relay"
 version = "1.0.0"
-source = "git+https://github.com/iamdisaster/nym-blind.git?branch=main#daa37b76cc0c1a42993b177471e90a12fd2a20e8"
+source = "git+https://github.com/iamdisaster/nym-blind.git?branch=main#6693b1f40dd36133fcf6daa51f1db9739590dde2"
 dependencies = [
  "async-trait",
  "blake3",
@@ -9894,7 +9894,7 @@ dependencies = [
 [[package]]
 name = "transport"
 version = "1.0.0"
-source = "git+https://github.com/iamdisaster/nym-blind.git?branch=main#daa37b76cc0c1a42993b177471e90a12fd2a20e8"
+source = "git+https://github.com/iamdisaster/nym-blind.git?branch=main#6693b1f40dd36133fcf6daa51f1db9739590dde2"
 dependencies = [
  "bytes",
  "core-crypto",
@@ -10867,7 +10867,7 @@ dependencies = [
 [[package]]
 name = "wire"
 version = "1.0.0"
-source = "git+https://github.com/iamdisaster/nym-blind.git?branch=main#daa37b76cc0c1a42993b177471e90a12fd2a20e8"
+source = "git+https://github.com/iamdisaster/nym-blind.git?branch=main#6693b1f40dd36133fcf6daa51f1db9739590dde2"
 dependencies = [
  "blake3",
  "core-crypto",
