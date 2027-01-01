@@ -1,188 +1,110 @@
-# Local Nyxser test with an unsigned topology
+# Trying Nyxser on one computer
 
-This note is a local two-messenger test on one computer. It uses the `nym-blind` script `scripts/setup_unsigned_topology.sh` to start 4 blind relays and write an unsigned topology, then loads that file in Nyxser, opens a second Nyxser, imports the same file, and sends a chat.
+Four relays and two Nyxser windows on the same computer, over the real Nym network. It takes about ten minutes, plus the first build.
 
-Nyxser does not start relays. Keep the 4 relay processes running for the whole test.
+> This setup is only for trying things out. You run all the relays yourself, and the topology is not signed.
 
-An unsigned topology is not authenticated. Anyone who can replace the file can change the relay list. Use this path for a local test. A real shared network should use a signed M-of-N topology.
+## Contents
 
-Both messengers must import the same file: the same relays, the same `epoch_id`, and the same `epoch_seed`.
+- [What you need](#what-you-need)
+- [1. Build both projects](#1-build-both-projects)
+- [2. Start the relays](#2-start-the-relays)
+- [3. Open Alice](#3-open-alice)
+- [4. Open Bob](#4-open-bob)
+- [5. Chat](#5-chat)
+- [6. More to try](#6-more-to-try)
+- [7. Clean up](#7-clean-up)
+- [If something does not work](#if-something-does-not-work)
 
 ## What you need
 
-- The `nym-blind` repository
-- The Nyxser repository
-- Rust 1.81 or newer
-- Network access to the live Nym mixnet
-- `jq`, used by `scripts/setup_unsigned_topology.sh`
+- Rust 1.81 or later, and the [packages to build Nyxser](README.md#requirements)
+- `jq`, and `zenity` or `kdialog`
+- internet access
 
-Check these repositories out next to each other if you can:
+## 1. Build both projects
 
-```text
-nym-blind/
-nyxser/
-```
-
-## 1. Build the relay tools and Nyxser
-
-From the `nym-blind` repository:
+Put the two repositories next to each other:
 
 ```bash
-cargo build --release -p relay -p nym-blind-cli
+git clone https://github.com/iamdisaster/nym-blind.git
+git clone https://github.com/iamdisaster/nyxser.git
+
+(cd nym-blind && cargo build --release -p relay -p nym-blind-cli)
+(cd nyxser/src-tauri && cargo build --release --locked)
 ```
 
-That produces:
-
-```text
-./target/release/blind_relay
-./target/release/nym-blind
-```
-
-Then build Nyxser from the Nyxser repository:
+## 2. Start the relays
 
 ```bash
-cd src-tauri
-cargo build
+cd nym-blind
+NYM_MODE=nym-development ./scripts/setup_unsigned_topology.sh
 ```
 
-If the Linux WebKitGTK development packages are missing and a local sysroot is present, source the helper first:
+The script starts 4 relays, waits until they are ready, and writes `unsigned_topology.json`. The relays keep running. Note the `kill` command that it prints at the end.
+
+`nym-development` matters here. In the normal mode, 4 relays send about 4.4 Mbit/s all the time, which fills a slow upload and makes every message wait.
+
+## 3. Open Alice
+
+In the folder that contains both repositories:
 
 ```bash
-source scripts/build-env.sh
-cd src-tauri
-cargo build
+./nyxser/src-tauri/target/release/nyxser --datadir /tmp/nyxser-alice
 ```
 
-The desktop binary is `src-tauri/target/debug/nyxser`.
+1. Press **Continue without local encryption**.
+2. Press **Import Manifest** and pick `nym-blind/unsigned_topology.json`. The entry shows **Unsigned** and **4 Blind Relays**.
+3. Press **Continue to Identity**.
+4. Press **New Identity**, leave **Persistent** selected, name it `alice`, and create it.
+5. Press **Connect to Mixnet** and wait until the chat opens. This can take a minute.
+6. Copy Alice's `PeerId` from the top of the chat list.
 
-## 2. Create the unsigned topology with the nym-blind script
+## 4. Open Bob
 
-Use `scripts/setup_unsigned_topology.sh` from the `nym-blind` repository. Do not write the unsigned JSON by hand, and do not start the 4 relays with separate commands for this test.
-
-The script starts 4 relays, waits until each log contains `READY`, then writes `unsigned_topology.json` from the live `RelayId` and `Address` lines.
-
-From the `nym-blind` repository:
+Leave Alice open. In another terminal, in the same folder:
 
 ```bash
-./scripts/setup_unsigned_topology.sh
+./nyxser/src-tauri/target/release/nyxser --datadir /tmp/nyxser-bob
 ```
 
-Wait until the script prints that it wrote `unsigned_topology.json`. The 4 relays stay running.
-
-The file looks like this:
-
-```json
-{
-  "epoch_id": 1,
-  "epoch_seed": "<64-hex>",
-  "relays": [
-    { "relay_id": "<64-hex>", "address": "<nym-address>" },
-    { "relay_id": "<64-hex>", "address": "<nym-address>" },
-    { "relay_id": "<64-hex>", "address": "<nym-address>" },
-    { "relay_id": "<64-hex>", "address": "<nym-address>" }
-  ]
-}
-```
-
-Do not invent relay ids or addresses. Import the file the script wrote.
-
-The default relay identity is ephemeral, so a restart gets a new address. If a relay restarts, run `scripts/setup_unsigned_topology.sh` again and import the new file in both Nyxser windows.
-
-## 3. Open the first Nyxser and load the unsigned topology
-
-Use a dedicated data directory so this test does not touch another Nyxser profile.
-
-From the Nyxser repository:
-
-```bash
-./src-tauri/target/debug/nyxser --datadir /tmp/nyxser-alice
-```
-
-On a new data directory:
-
-1. Press **Continue without local encryption**, or set a master key.
-2. Press **Import Manifest**, or **Paste Path**, and choose the file written by the script:
-
-```text
-../nym-blind/unsigned_topology.json
-```
-
-If the repositories are not siblings, paste the real path of that `unsigned_topology.json`.
-
-The imported card should show **Unsigned**, **4 Blind Relays**, and the epoch. Select that card and press **Continue to Identity**.
-
-Create an identity, for example persistent `alice`. Select it and press **Connect to Mixnet**. Wait until the chat window opens. Connect can take a while on the live mixnet.
-
-Copy Alice's PeerId from the chat rail. It is 64 hex characters.
-
-## 4. Open a second Nyxser and import the same unsigned topology
-
-Leave the first window open. In another terminal, from the Nyxser repository:
-
-```bash
-./src-tauri/target/debug/nyxser --datadir /tmp/nyxser-bob
-```
-
-Repeat the same setup in this second window:
-
-1. Continue without local encryption, or set a master key.
-2. Import the same file written by `scripts/setup_unsigned_topology.sh`.
-3. Continue, create identity `bob`, and connect.
-
-If the second window imports a different file, or an older copy from a previous relay start, the two messengers will not find each other.
-
-Nyxser copies the imported JSON into its own data directory. If you run the setup script again and rewrite `unsigned_topology.json`, import the new file again in both windows.
+Repeat the steps with the **same** topology file and the name `bob`, and copy his `PeerId`.
 
 ## 5. Chat
 
-In Alice:
+1. In Alice, press **New chat**, paste Bob's `PeerId`, and press **Open conversation**.
+2. Write a message and press Enter.
+3. It appears in Bob as a **Request**, because he does not know Alice yet.
+4. Answer from Bob.
 
-1. Press **New chat**.
-2. Paste Bob's PeerId.
-3. Optionally type a name.
-4. Press **Start chat**.
-5. Send a message.
+The first message can take several seconds, the next ones are faster. A message goes from **Sending** to **Sent** to **Delivered**. Only **Delivered** means that the other window has it.
 
-Bob should receive it. Reply from Bob. Then send a message from Bob to Alice if you want to check the other direction.
+## 6. More to try
 
-The first message can take several seconds. Mixnet delay is normal.
+- Reply to a message, react to it, and send an image.
+- Open **Circuit** and look at the relays. **Hop-Scotch Rotate Relay** does not work here, because it needs 5.
+- Close Bob and send him a message. Open him again with the same command and connect: the message arrives by itself. If you leave him closed for longer, it becomes **Failed**, and **Retry** in Alice sends it again.
+- Press **Disconnect** and connect again.
 
-If dial fails, check:
+## 7. Clean up
 
-- both windows imported the same unsigned file
-- all 4 relays started by the script are still running
-- the PeerId is the other messenger's 64-hex id, not your own
-
-## 6. Things to try after the first message
-
-Once the two windows can talk, you can try:
-
-- a reply and an emoji reaction
-- a small file or image transfer
-- **Contacts**: save the other PeerId, close the chat, and open it again
-- **Disconnect**, then connect again with the same identity
-- close Bob, reopen `--datadir /tmp/nyxser-bob`, import is already stored, connect, and see whether Alice can still dial
-- run `scripts/setup_unsigned_topology.sh` again for a new unsigned topology: the two windows must both import that new file before they can find each other again
-
-Hop-Scotch relay rotation needs at least 5 relays. This 4-relay topology can chat, and it cannot rotate.
-
-## 7. Stop the test
-
-Close both Nyxser windows.
-
-Stop the relays started by the setup script with the `kill` line it printed, or:
+1. Close both windows.
+2. Stop the relays with the `kill` command from step 2.
+3. Delete the test data:
 
 ```bash
-pkill -x blind_relay
+./nyxser/src-tauri/target/release/nyxser --datadir /tmp/nyxser-alice --destroy
+./nyxser/src-tauri/target/release/nyxser --datadir /tmp/nyxser-bob --destroy
+rm -r /tmp/nyxser-alice /tmp/nyxser-bob
 ```
 
-`pkill -x blind_relay` stops every `blind_relay` on this computer, including relays you started for another test.
+## If something does not work
 
-To wipe only this local test data, from the Nyxser repository:
+| What you see | What to do |
+| --- | --- |
+| The script says `timed out … waiting for READY` | Nym is slow to answer. Run it again, or allow more time: `READY_TIMEOUT=300` in front of the command |
+| `failed to connect to the relays` | Check that the relays are still running: `pgrep -x blind_relay` |
+| Messages fail in both directions | The two windows have different topologies. This happens when you run the script again: the relays get new addresses. Import the new file in **both** windows |
+| Everything is slow | Check that you started the relays with `NYM_MODE=nym-development` |
 
-```bash
-./src-tauri/target/debug/nyxser --datadir /tmp/nyxser-alice --destroy
-./src-tauri/target/debug/nyxser --datadir /tmp/nyxser-bob --destroy
-```
-
-`--destroy` does not stop relays.
+More in the [guide](nyxser.md#troubleshooting).

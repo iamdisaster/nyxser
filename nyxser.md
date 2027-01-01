@@ -1,419 +1,405 @@
-# Nyxser
+# Nyxser guide
 
-This note describes Nyxser: what it is, and how to use it.
+Everything about using Nyxser, from the first start to what is stored on your disk. For a short introduction, see the [README](README.md). To try it alone first, see [Trying Nyxser on one computer](test_nyxser_local.md).
 
-Nyxser is a messenger for desktop and Android. The desktop binary is `nyxser`. The Android package is `net.nyxser.messenger`. It talks over `nym-blind-transport` and the live Nym mixnet. It does not start blind relays.
+## Contents
 
-## What Nyxser is
+- [First start](#first-start)
+- [Chatting](#chatting)
+- [Files and images](#files-and-images)
+- [Contacts and conversations](#contacts-and-conversations)
+- [The circuit panel](#the-circuit-panel)
+- [Settings](#settings)
+- [Command line](#command-line)
+- [Local data](#local-data)
+- [Android](#android)
+- [Setting up a network](#setting-up-a-network)
+- [Troubleshooting](#troubleshooting)
+- [How it works inside](#how-it-works-inside)
 
-Nyxser is a chat client for people who already share a relay topology. There is no phone number, no account server, and no relay picker.
+## First start
 
-A conversation goes:
+Nyxser asks three things, in this order: how to protect your data, which relays to use, and who you are.
+
+### 1. Local data
+
+| Choice | Result |
+| --- | --- |
+| **Enable Master Key** | Your local data is encrypted. You enter the key every time Nyxser starts |
+| **Continue without local encryption** | Your local data is readable by anyone who can read your files |
+
+- The key needs at least 8 characters.
+- Nyxser does not store it. **If you forget it, your data cannot be recovered.**
+- You are asked only once. To change your mind later, you have to [delete everything](#deleting-everything) and start again.
+
+[Local data](#local-data) explains what is encrypted and what is not.
+
+### 2. Relay topology
+
+The topology is the file that lists the relays. Get it from whoever runs them. Everyone who wants to talk together needs the **same file**.
+
+1. Press **Import Manifest** and pick the file, or press **Paste Path** and type its path.
+2. Select it in the list.
+3. Press **Continue to Identity**.
+
+Each entry shows the number of relays, the epoch, a fingerprint, and one of these marks:
+
+| Mark | Meaning |
+| --- | --- |
+| **✓ Quorum Verified** | The file is signed, and enough signatures are valid |
+| **Unsigned** | Nobody vouches for the file. Use it only for tests |
+
+Compare the fingerprint with the other person if you want to be sure that you have the same file.
+
+Two things to know:
+
+- Nyxser keeps its own copy. If the original file changes, import it again.
+- A signature proves something only if you know whose it is. Without [pinned authorities](#settings), Nyxser accepts the authorities that the file names itself.
+
+### 3. Identity
+
+An identity is a key pair. Its public half is your `PeerId`: 64 hexadecimal characters that other people use to reach you. Press **New Identity** to create one:
+
+| Kind | Where it lives | Messages and files |
+| --- | --- | --- |
+| **Persistent** | On disk. Needs a name | Kept on disk |
+| **Ephemeral** | In memory. The name is optional | Gone when you disconnect or close Nyxser |
+
+You can have several persistent identities. Each has its own contacts and conversations.
+
+**Remember identity on this computer** skips this screen from the next start on. You still choose the topology. It works only for persistent identities, and **Forget remembered identity** in the settings undoes it.
+
+### 4. Connecting
+
+Press **Connect to Mixnet**. Nyxser checks the topology again, connects to Nym and to all relays of the topology, and starts to listen for other people. This can take a minute.
+
+### Sharing your PeerId
+
+Your `PeerId` is at the top of the chat list and on each identity card. Give it to the people who should be able to write to you, in one of three ways:
+
+| Button | What it does |
+| --- | --- |
+| Copy | Copies the 64 characters |
+| Share | On Android, opens the system's share menu with a link. On a computer, copies the link |
+| QR code | Shows the link as a code for a phone to scan |
+
+The link looks like this, and contains nothing but the `PeerId`:
 
 ```text
-Nyxser A  →  Nym mixnet  →  blind relay  →  Nym mixnet / SURB  →  Nyxser B
+nyxser://chat/<PeerId>
 ```
 
-Each side loads the same topology, opens a local identity, and connects to every relay listed in that topology. After that, people message each other by PeerId.
+- **On Android**, the link opens Nyxser. So does the code, if the camera app supports links of this kind. If it only shows text, copy that into **New chat**.
+- **On a computer**, paste the link into **New chat**. You can also paste a whole message that contains it.
 
-A PeerId is the 64-hex Ed25519 identity of one messenger user. Share your PeerId so someone can start a chat with you.
+A link only fills in the form. Nothing is sent, and nobody is added, until you press **Open conversation**. It does not contain the topology, which the other person needs as well.
 
-Nyxser keeps these jobs separate:
+Send it over a channel you trust. Whoever can change the link on the way can put their own `PeerId` in it.
 
-- Relays are started outside Nyxser. See the relay guide in the `nym-blind-transport` repository, `crates/relay/relay.md`.
-- The topology is a JSON file that lists those relays. It can be a signed M-of-N manifest or an unsigned snapshot. Both messengers must import the same file.
-- The messenger only loads that topology and connects. It does not publish a new topology.
+## Chatting
 
-The topology must list at least 4 relays. Nyxser rejects a topology with fewer relays, both at import and at connect.
+Press **New chat**, paste the other person's `PeerId` or link, add a name if you like, and press **Open conversation**. The connection opens with your first message, so that one takes longer than the rest.
 
-## What this project contains
+- **Enter** sends, **Shift+Enter** starts a new line. A message can have up to 4,000 bytes.
+- Text between single or triple backticks is shown as code.
+- The buttons on a message let you reply to it, react to it or copy it. The reactions are 👍 ❤️ 🔥 😂 👀 🎉.
 
-| Path | Role |
-|---|---|
-| `src-tauri/src/main.rs` | CLI entry: `--help`, `--datadir`, `--destroy`. |
-| `src-tauri/src/lib.rs` | Tauri app, data-directory selection, and `--destroy`. |
-| `src-tauri/src/chat.rs` | Topology choice, identity, relay connection, and chat. |
-| `src-tauri/src/store.rs` | Local files for topologies, identities, contacts, messages, and settings. |
-| `src-tauri/src/vault.rs` | Optional master key for local data. |
-| `src-tauri/src/android_files.rs` | Android file picker. Selected files are copied into the app cache before import or send. |
-| `src-tauri/gen/android/` | Generated Android project. |
-| `ui/` | Messenger window. The UI is embedded at compile time. On a phone, the chat list and the open conversation are separate screens. |
+### Message states
 
-Nyxser depends on `nym-blind-sdk` from the `nym-blind-transport` repository.
+| State | Meaning |
+| --- | --- |
+| **Sending** | Waiting for a connection to the other person |
+| **Sent** | Handed to the connection. The other Nyxser has **not confirmed** it yet |
+| **Delivered** | The other Nyxser has it |
+| **Failed** | Not confirmed. Press **Retry** to send it again |
 
-## Before you start
+Both of you must be online at the same time, because relays do not store your messages. Nyxser only waits for a while in case the other person comes back.
 
-Chat needs three things already in place:
+What happens when something goes wrong:
 
-1. At least 4 running blind relays.
-2. A signed or unsigned topology that lists those relays.
-3. The Nyxser binary.
+- **The connection is lost before a message is confirmed.** Nyxser sends it again by itself, up to 3 times.
+- **The other person is gone.** Nyxser notices when nobody answers, and tries to reach them again. If they come back while it tries, the message is delivered by itself. If not, it becomes **Failed**. This can take several minutes, and until then you see **Sent** or **Sending**.
+- **Nyxser is closed or crashes before the confirmation.** The message is **Failed** the next time you connect with that identity.
 
-Build Nyxser from the Nyxser repository. Tauri needs the platform WebView development libraries.
+Retrying is safe. If the message had arrived after all, the other person does not see it twice.
 
-Nyxser depends on `nym-blind-sdk` from the nym-blind-transport repository. Check that repository out next to Nyxser, with this layout:
+Messages are ordered by the time they were sent. One that arrives late appears in its place, not at the end.
 
-```text
-aa/crates/nym-blind-sdk
-nyxser/src-tauri
-```
+### Messages from unknown people
 
-The dependency path in `src-tauri/Cargo.toml` is relative to that layout.
+Anyone who knows your `PeerId` and uses the same topology can write to you. A conversation with somebody who is not in your contacts is marked **Request**:
 
-On Linux, install the WebKitGTK development packages for the distribution. Then build:
+- **Save contact** asks for a name and keeps them.
+- **Delete chat** removes the conversation. It does not block them: they can write again.
 
-```bash
-cd src-tauri
-cargo build
-```
+## Files and images
 
-If those packages are missing and a local WebKit sysroot is present, source the helper first:
+Press the paper clip, pick a file, add a caption if you like, and send.
 
-```bash
-source scripts/build-env.sh
-cd src-tauri
-cargo build
-```
+- A file can have up to 25 MiB. Empty files are refused.
+- Files travel next to the messages, so you can keep writing during a transfer.
+- Nyxser compares a checksum (BLAKE3) at the end and rejects a file that did not arrive unchanged.
+- PNG, JPEG, WebP and GIF images up to 8 MiB are shown in the conversation. For other files you see the name and the size.
+- **Save As…** writes a copy to a place you choose. That copy is **not encrypted**.
 
-`scripts/build-env.sh` does nothing when the system pkg-config files for `webkit2gtk-4.1` are already available.
+A file that fails is not sent again by itself. Press **Retry**.
 
-A debug build produces:
+With an ephemeral identity, files stay in memory, up to 64 MiB in total. When there is no more room, the oldest ones are dropped.
 
-```text
-src-tauri/target/debug/nyxser
-```
+## Contacts and conversations
 
-A release build uses `cargo build --release` and produces `src-tauri/target/release/nyxser`.
+**Chats** lists your conversations and **Contacts** the people you have saved. The search finds text in messages and contact names, and shows at most 100 results.
 
-HTML, CSS, and JavaScript changes need a rebuild before the binary shows them.
+The details of a conversation let you:
 
-## How to start Nyxser
+| Action | Effect |
+| --- | --- |
+| **Copy full PeerId**, **Share**, **QR code** | Gives the `PeerId` of this person to somebody else, as in [Sharing your PeerId](#sharing-your-peerid) |
+| **Save to contacts**, **Rename contact** | Only on your side. The other person does not see the name |
+| **Delete conversation** | Deletes messages and files. A saved contact stays |
+| **Remove contact** | Deletes the contact, the messages and the files |
 
-Launch the window from the Nyxser repository:
+Deleting works only on your own computer. The other person keeps their copy.
 
-```bash
-./src-tauri/target/debug/nyxser
-```
+**Disconnect** closes all connections and returns to the identities.
 
-The window title is `Nyxser`.
+## The circuit panel
 
-CLI usage:
+Press **Circuit** in a conversation to see how it travels. The panel is filled once a connection is open.
+
+| Value | Meaning |
+| --- | --- |
+| Tx and Rx relays | The relays you send through and the ones you receive through. They are never the same |
+| SRTT / RTO | Measured round trip, and how long Nyxser waits before it sends a frame again |
+| Frames Tx / Rx | Frames sent and received |
+| Retrans / Rot | Frames sent again, and completed relay changes |
+| SURB / Mux | Requests for reply blocks, and streams open inside the connection |
+
+**Hop-Scotch Rotate Relay** replaces a relay without interrupting the conversation. It needs at least 5 relays in the topology, because 4 are already in use.
+
+**Traffic shaping** decides what someone who watches the traffic can learn:
+
+| Mode | Behaviour |
+| --- | --- |
+| **Interactive** | Sends when there is something to send. Faster |
+| **Constant-Rate Cover** | Sends at a fixed rate of one frame every 250 ms, whether you write or not. Hides when you are writing, and makes files slow |
+
+The choice also becomes the default for new conversations.
+
+## Settings
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| Nym mixnet mode | `nym-default` | `nym-default` sends cover traffic all the time and is the one for real use. `nym-development` sends much less and protects less. Use it only for tests |
+| Default traffic shaping | Interactive | See [The circuit panel](#the-circuit-panel) |
+| Ephemeral gateways | 1 | How many Nym clients Nyxser uses |
+| Minimum authority quorum | 0 | How many valid signatures a topology needs. 0 means the number written in the file |
+| Pinned authority PeerIds | Empty | The only authorities whose signatures count, one per line |
+
+Changes apply the next time you connect.
+
+**Gateways.** In `nym-default`, each one sends about 1.1 Mbit/s all the time. With 2, no single gateway sees all your traffic, but you need about 2.2 Mbit/s of upload. If your line cannot keep up, every message waits.
+
+**Pinned authorities.** For real use, ask the people who sign the topology for their `PeerId`s and enter them here. Otherwise anyone can sign a file with keys of their own. The settings do not affect unsigned files.
+
+## Command line
 
 ```text
 nyxser [--datadir <path>] [--destroy]
 ```
 
-```bash
-./src-tauri/target/debug/nyxser --help
-```
+| Option | Meaning |
+| --- | --- |
+| `--datadir <path>` | Keep all data in this folder. It is created if it does not exist |
+| `--destroy` | [Delete everything](#deleting-everything) and exit |
+| `--help` | Show the options |
 
-### `--datadir`
-
-By default, Nyxser stores local data in the platform app data directory for `net.nyxser.messenger`. On Linux that directory is usually:
-
-```text
-~/.local/share/net.nyxser.messenger
-```
-
-If `XDG_DATA_HOME` is set, the default root is `$XDG_DATA_HOME/net.nyxser.messenger`.
-
-`--datadir <path>` or `--datadir=<path>` stores topologies, identities, contacts, messages, reads, remember state, settings, and the master-key vault in that directory instead.
+With different folders you can run several independent copies at the same time:
 
 ```bash
-./src-tauri/target/debug/nyxser --datadir /path/to/nyxser-data
+nyxser --datadir ~/nyxser-work
+nyxser --datadir ~/nyxser-private
 ```
 
-If the path is missing or empty, Nyxser creates the directory and initializes `topologies`, `identities`, `contacts`, `messages`, and `reads`. An existing non-empty directory is reused. The path is resolved to an absolute path before the store opens.
-
-`--datadir` can be given only once. A missing path, an empty path, or a path that is a file is rejected.
-
-### `--destroy`
-
-Close Nyxser first. `--destroy` refuses to run if another `nyxser` process is already running.
-
-```bash
-./src-tauri/target/debug/nyxser --destroy
-./src-tauri/target/debug/nyxser --datadir /path/to/nyxser-data --destroy
-```
-
-`--destroy` removes imported topologies, persistent identities, contacts, stored messages, reads, `remember.json`, `vault.json`, and a leftover root `identity.key.json` from the data directory. It then recreates the empty store directories.
-
-`--destroy` leaves `settings.json` in place. It does not stop `blind_relay` processes. Nyxser does not run relays, so wiping relays means removing the imported topology copies.
-
-Pass the same `--datadir` that was used to start Nyxser. Without `--datadir`, `--destroy` uses the default app data directory.
-
-## First launch
-
-On a new data directory, Nyxser asks for an optional master key.
-
-- **Enable master key** encrypts local contacts, messages, imported topologies, persistent identities, reads, and remember-me.
-- **Continue without a master key** leaves those files unencrypted.
-
-The master key must be at least 8 characters after trim. There is no maximum length. The confirmation must match. Nyxser does not store the master key. `vault.json` stores the salt and a verifier.
-
-If a master key is enabled, the next launch stays locked until the same key is entered. A wrong key does not open the data.
-
-Settings stay unencrypted.
-
-The master key is chosen once for that data directory. After setup, the first-run screen does not appear again unless `--destroy` removes `vault.json`.
-
-## Choose a topology
-
-After the vault is open, Nyxser shows **Choose a topology**.
-
-1. Import a signed or unsigned topology file, or select one that was already imported.
-2. Press **Continue**.
-
-Import copies the selected JSON into the data directory as `topologies/<uuid>.json` and lists it in `topologies/index.json`. Later connects read that copy, not the original file. Rewriting the original topology file does not change an already imported copy. Import the new file again.
-
-Nyxser does not auto-import a topology from the relay repository. Import the file yourself.
-
-A signed manifest has `threshold_m`, `authority_pubkeys`, and `signatures`. Import verifies those signatures, records the epoch and canonical BLAKE3 fingerprint, and requires at least 4 relays. With empty pinned authorities, verification uses the authority set written inside the manifest. For a real deployment, pin the authority PeerIds (and an optional minimum threshold) in Settings.
-
-An unsigned snapshot has `epoch_id`, `epoch_seed`, and `relays`, and no authority fields. Import loads that snapshot without signature checks, records the epoch and a BLAKE3 fingerprint of the canonical snapshot, and still requires at least 4 relays. Optional unsigned PoW fields default to `pow_bucket_secs = 60`, `initial_time_secs = 0`, and `default_pow_bits = 8`. Pinned authorities in Settings apply only to signed files.
-
-Both messengers must import the same topology. After ephemeral relays restart, their Nym addresses change, so the topology must be written again and imported again.
-
-## Choose an identity
-
-After the topology is chosen, Nyxser shows **Choose an identity**.
-
-- Select a persistent identity that is already on this computer.
-- **Create persistent** saves a new identity under `identities/<peer_id>.key.json`. The name is required.
-- **Create ephemeral** makes an identity for this run only. If the name is empty, the label is `ephemeral`.
-
-A persistent identity survives restart. An ephemeral identity, and its conversations, disappear when the process ends.
-
-Copy the PeerId from the messenger and share it. The other person needs that PeerId, and the same topology, to message you.
-
-### Remember me
-
-**Remember me on this computer** is available only for a persistent identity. On the next launch, after the topology is chosen, Nyxser skips the identity screen and connects with that identity.
-
-Remember me does not skip topology selection.
-
-**Forget remembered identity** in Settings clears that choice.
-
-## Connect
-
-Press **Continue** on the identity screen. Nyxser connects to every relay in the selected topology. There is no relay picker.
-
-The messenger uses the stored topology copy, verifies it again, and opens a listener so other people can dial this PeerId.
-
-If connect fails, Nyxser returns to the identity screen. A common cause is a topology that still lists relay addresses from a previous relay start.
-
-## Chat
-
-After connect, the window has **Chats**, **Contacts**, search, and Settings.
-
-### Start a chat
-
-Open **New chat**, paste the other person's PeerId, and optionally type a name. **Start chat** opens the conversation. Sending the first message dials that PeerId.
-
-You cannot add or message this messenger's own PeerId.
-
-A PeerId must be 64 hex characters.
-
-### Incoming chat requests
-
-An incoming session from an unknown PeerId creates an unsaved contact. The conversation shows **This person is not in your contacts.**
-
-- **Add contact** asks for a name and saves the person.
-- **Delete chat** removes the conversation. Because the contact was not saved, the request disappears.
-
-A contact name is required when saving. An empty name is rejected.
-
-### Contacts
-
-**Contacts** lists saved people. Open a contact to continue that conversation.
-
-From conversation details you can:
-
-- Copy the PeerId
-- Add or rename the contact
-- **Delete conversation**, which removes stored messages and keeps a saved contact
-- **Remove contact**, which deletes the contact and the conversation on this computer
-
-### Messages, Replies, Reactions & Multiplexed Files
-
-A text message can be up to 4000 bytes (` ```code``` ` blocks and `` `inline code` `` are formatted automatically). You can quote-reply to any message (`↩`) or add end-to-end encrypted emoji reactions (`👍 ❤️ 🔥 😂 👀 🎉`).
-
-Each peer session runs a credit-flow-controlled `MuxSession` over a single `BlindStream`, allowing encrypted file and image transfers (up to 25 MiB per file, BLAKE3-verified end-to-end, stored sealed under `files/` when a master key is active, with inline image previews) to stream concurrently without blocking chat messages.
-
-From the **Circuit** drawer on any chat you can inspect live disjoint `Tx` and `Rx` relay paths (`Tx ∩ Rx = ∅`), `SRTT`/`RTO`, frame counters, trigger Make-Before-Break **Hop-Scotch** relay rotation (on topologies with ≥ 5 relays), or switch between `Interactive` and `Constant-Rate Cover Traffic` shaping.
-
-Messages are shown in send-time order, using `sent_at_ms` (clamped against future clock skew) and then message id, while unread counts track monotonic local arrival time. A message that arrives late stays under the earlier message it followed, even if a reply arrived first.
-
-Persistent conversations are stored on disk and can be reopened, continued, and searched. Search matches message text or the contact name, and returns at most 100 hits.
-
-Ephemeral conversations stay in memory for the current run only.
-
-**Disconnect** closes the relay connection and returns to identity selection.
-
-## Settings
-
-Open Settings from the topology screen, the identity screen, or the chat rail.
-
-Defaults:
-
-- Nym mode: `nym-default`
-- Gateways: `2`
-- Pinned authorities: empty
-- Minimum authority threshold: `0` (uses the manifest's `threshold_m`)
-
-`nym-default` is the mode for real chat. `nym-development` is only for a local multi-process test. Messenger clients that need the stock mixnet stay on `nym-default`.
-
-Gateways must be at least 1. Pinned authorities are one authority PeerId per line. Leave the field empty to trust the authorities written inside a signed topology. Unsigned snapshots ignore pinned authorities.
-
-Settings are saved locally and used the next time you connect.
+For more log output, set `RUST_LOG`, for example `RUST_LOG=info nyxser`. Only warnings are shown otherwise.
 
 ## Local data
 
-Under the data directory, Nyxser keeps:
+Without `--datadir`, the folder on Linux is `~/.local/share/net.nyxser.messenger`, or `$XDG_DATA_HOME/net.nyxser.messenger` if that variable is set.
 
-| Path | Contents |
-|---|---|
-| `topologies/index.json` | Imported topology list. |
-| `topologies/<uuid>.json` | Copied signed or unsigned topology. |
-| `identities/<peer_id>.key.json` | Persistent identity. Mode `0600`. |
-| `contacts/<local_peer_id>.json` | Contacts for that identity. |
-| `messages/<local_peer_id>/<peer_id>.jsonl` | Stored conversation. |
-| `reads/<local_peer_id>.json` | Read markers. |
-| `remember.json` | Remember-me state. |
-| `settings.json` | Nym mode, gateways, and pinned authorities. |
-| `vault.json` | Master-key salt and verifier, if setup has finished. |
+| Path | Content | Protected by a master key |
+| --- | --- | --- |
+| `topologies/` | Imported topologies and their list | Yes |
+| `identities/<peer id>.key.json` | Your persistent identities | Yes |
+| `contacts/<your peer id>.json` | Contacts | Yes |
+| `messages/<your peer id>/<peer id>.jsonl` | One file per conversation | Yes |
+| `files/<your peer id>/` | Files you sent and received | Yes |
+| `reads/<your peer id>.json` | How far you have read | Yes |
+| `remember.json` | The remembered identity | Yes |
+| `settings.json` | Settings | **No** |
+| `vault.json` | Salt and check value of the master key. Never the key itself | No |
 
-If a master key is enabled, the protected files are sealed. Sealed files start with `NYX1`. `settings.json` stays plaintext.
+The table shows the names without a master key. With one:
 
-A leftover `identity.key.json` at the data-directory root is from an older layout. Current Nyxser does not read it as the active identity.
+- The content of each file is encrypted with ChaCha20-Poly1305. The key for it is derived from your master key with scrypt.
+- The `PeerId`s and file names in the paths are replaced by 32 characters that mean nothing without the key, for example `messages/5c0e…/91ab….jsonl`.
+- Someone who can read your disk still sees **how many** identities, conversations and files there are, **how big** they are, and **when** they changed.
 
-## Start relays, sign a topology, then open Nyxser
+Older versions left the names readable. Nyxser replaces them the first time you unlock the data with a newer version. After that, an older version can no longer use this folder.
 
-Nyxser does not start relays.
+On Linux and Android, all files are readable only by your user.
 
-If you already have a topology file, you do not need to start relays. The relays listed in that topology must already be running. Launch Nyxser and import the topology file.
+Back up the whole folder while Nyxser is closed. If you lose an identity file, that `PeerId` is gone for good.
 
-If you do not have a topology, download and compile `nym-blind`, start at least 4 relays, then write a signed or unsigned topology from their live log lines.
-
-`nym-blind` needs Rust 1.81 or newer, and network access to the live Nym mixnet. Clone the repository and build the relay and signing tools:
-
-```bash
-git clone https://github.com/iamdisaster/nym-blind.git
-cd nym-blind
-cargo build --release -p relay -p nym-blind-cli
-```
-
-That produces:
-
-```text
-./target/release/nym-blind
-./target/release/blind_relay
-./target/release/keygen
-./target/release/sign_topology
-./target/release/merge_topology
-./target/release/verify_topology
-```
-
-Relay commands are in `crates/relay/relay.md`. Topology signing is in `crates/nym-blind-cli/cli.md`.
-
-A local start looks like this. Run the relay commands from the `nym-blind-transport` repository. Use the Topology lines printed by the relays that are actually running. Do not paste placeholder relay ids.
+### Deleting everything
 
 ```bash
-mkdir -p logs keys
-
-# Create authority keys once, if keys/auth1.key.json and keys/auth2.key.json are missing.
-./target/release/keygen --label auth1 --out keys/auth1.key.json
-./target/release/keygen --label auth2 --out keys/auth2.key.json
-
-EPOCH_SEED="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
-
-./target/release/blind_relay --nym-mode nym-default --epoch-id 1 --epoch-seed "$EPOCH_SEED" > logs/relay1.log 2>&1 &
-./target/release/blind_relay --nym-mode nym-default --epoch-id 1 --epoch-seed "$EPOCH_SEED" > logs/relay2.log 2>&1 &
-./target/release/blind_relay --nym-mode nym-default --epoch-id 1 --epoch-seed "$EPOCH_SEED" > logs/relay3.log 2>&1 &
-./target/release/blind_relay --nym-mode nym-default --epoch-id 1 --epoch-seed "$EPOCH_SEED" > logs/relay4.log 2>&1 &
+nyxser --destroy
 ```
 
-Wait until each log contains `READY`. Then sign the topology from those logs:
+This deletes topologies, identities, contacts, messages, files and the master key. `settings.json` stays. It cannot be undone.
 
-```bash
-./target/release/sign_topology \
-  --epoch-id 1 \
-  --epoch-seed "$EPOCH_SEED" \
-  --threshold-m 2 \
-  --signer-key keys/auth1.key.json \
-  --signer-key keys/auth2.key.json \
-  --out live_topology.json \
-  $(grep -h -- '--relay ' logs/relay1.log logs/relay2.log logs/relay3.log logs/relay4.log | awk '{print "--relay", $NF}')
-```
-
-Then launch Nyxser and import `live_topology.json`.
-
-```bash
-./src-tauri/target/debug/nyxser --datadir satoshi
-```
-
-Start a second Nyxser with its own data directory if both messengers run on the same computer:
-
-```bash
-./src-tauri/target/debug/nyxser --datadir hal
-```
-
-Stop relays with `pkill -x blind_relay`. Find Nyxser with `pgrep -x nyxser`.
+- Close Nyxser first. The command refuses to run while another copy is open.
+- If you use `--datadir`, give the same folder here: `nyxser --datadir <path> --destroy`.
 
 ## Android
 
-The Android app uses the same topology, identity, and PeerId flow as the desktop messenger. It does not start relays. Import the same topology that the other messenger uses.
+The app works like the desktop version, with the same topology and the same kind of identity. Differences:
 
-Android needs JDK 17, the Android SDK, the Android NDK, and the Rust Android targets:
+- The chat list and the conversation are separate screens.
+- Copy the topology file to the phone first, then import it. Nyxser opens the system file picker.
+- Android gives Nyxser a copy of each file that you pick. Nyxser deletes it once the file is imported or sent, and deletes forgotten ones at the next start.
+- A `nyxser://` link opens the app. If you are not connected yet, **New chat** appears once you are.
+- The connection lasts while the app is in the foreground.
+- `--datadir` and `--destroy` do not exist. Delete the app's data in the system settings instead.
+
+It needs Android 8.0 or later. In `nym-default`, it sends about 1.1 Mbit/s all the time while it is connected, about 0.5 GB per hour. Keep that in mind on mobile data.
+
+### Building the APK
+
+You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org), JDK 17, and the Android SDK with an NDK and the build tools. Then, in the folder of this repository:
 
 ```bash
-rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+./scripts/build_and_sign_android.sh
 ```
 
-Set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` before building. `NDK_HOME` must point at one installed NDK version directory. The helper script fills those variables from the current environment or from the usual install locations:
+The script builds the app, signs it, and leaves it in the same folder, for example as `nyxser-0.1.0-aarch64.apk`. It downloads the Rust target and the npm packages if they are missing. Install the result on a connected phone with:
 
 ```bash
+adb install -r nyxser-0.1.0-aarch64.apk
+```
+
+`aarch64` fits almost every phone. For other devices, name the architecture: `armv7`, `i686`, `x86_64`, or `universal` for one large file that works on all of them.
+
+```bash
+./scripts/build_and_sign_android.sh armv7
+```
+
+**The signing key.** Android installs only signed apps, and updates an app only with the same key. The first time, the script offers to create a key for you and asks for a password. Keep a copy of both. Without them, you have to remove Nyxser from the phone before you install a new version, and that deletes its data.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `NYXSER_KEYSTORE` | `~/.local/nyxser-android.keystore` | The file with your key |
+| `NYXSER_KEYSTORE_PASS_FILE` | None, the script asks | A file with the password, for builds without a terminal |
+| `JAVA_HOME`, `ANDROID_HOME`, `NDK_HOME` | Found in the usual places | The JDK, the SDK and the NDK |
+
+For development, make a debug build instead. It is signed with a test key:
+
+```bash
+npm install
 source scripts/android-env.sh
+npx tauri android build --debug --apk --target aarch64
 ```
 
-Build an APK from the Nyxser repository:
+## Setting up a network
+
+Nyxser only reads a topology. The relays and the tools that create the file are in [nym-blind](https://github.com/iamdisaster/nym-blind).
+
+**For a test**, one script starts four relays and writes the file. See [Trying Nyxser on one computer](test_nyxser_local.md).
+
+**For real use**, in short:
+
+1. Find at least 4 relays, better 6 or more, run by **different people on different servers**. A relay sends at least 1.1 Mbit/s all the time.
+2. Agree on one epoch id and one random seed.
+3. Start each relay with `--identity persistent`, so that it keeps its address after a restart. See [Running a real relay](https://github.com/iamdisaster/nym-blind/blob/main/crates/relay/relay.md#running-a-real-relay) and [Joining a topology](https://github.com/iamdisaster/nym-blind/blob/main/crates/relay/relay.md#joining-a-topology).
+4. Collect the `Topology` line that each relay prints, and have the authorities sign the topology. See [Signed topology](https://github.com/iamdisaster/nym-blind/blob/main/crates/nym-blind-cli/cli.md#signed-topology).
+5. Give every user the file **and** the `PeerId`s of the authorities. They import the file and enter the `PeerId`s under [Pinned authority PeerIds](#settings).
+
+When a relay gets a new address, the old file no longer matches. Sign a new one, and let everybody import it.
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| `topology must list at least 4 relays` | The file has too few relays. Ask for a complete one |
+| `topology verification failed` | A signature is missing or wrong, or the pinned authorities in the settings are not the ones who signed |
+| `topology: …` | The file is not a topology, or it is damaged |
+| `failed to connect to the relays` | Check your internet connection and that the relays are running. If they were restarted with a new address, import the new topology |
+| `dial failed` | The other person is offline, uses a different topology, or the `PeerId` is wrong |
+| A message stays on **Sent** | The other side has not confirmed it. If the connection turns out to be dead, Nyxser sends it again by itself |
+| Everything is slow | Your upload is probably full. Use 1 gateway, and do not run relays on the same line |
+| `master key required`, `wrong master key` | The data is locked. Enter the key that you chose at the first start |
+| `cannot open the file picker` | Install `zenity` or `kdialog`. For a topology, **Paste Path** works without them |
+| `close Nyxser before --destroy` | Another copy is still running. Find it with `pgrep -x nyxser` |
+| `Hop-Scotch live rotation requires ≥ 5 relays` | The topology has only 4, and all are in use |
+| `ephemeral attachment is no longer in RAM` | The file was dropped to make room. Ask for it again |
+| `Expect rustls-platform-verifier to be initialized` (Android) | The APK is old. Build and install a new one |
+
+## How it works inside
+
+Nyxser is a [Tauri 2](https://v2.tauri.app) program: the window is a web page in the system's WebView, and everything else is Rust.
+
+| Path | Content |
+| --- | --- |
+| `src-tauri/src/main.rs` | Command line |
+| `src-tauri/src/lib.rs` | Starts the window, and lists the commands that the page can call |
+| `src-tauri/src/chat.rs` | Connection, sessions, messages, files |
+| `src-tauri/src/store.rs` | Local data, topology checks |
+| `src-tauri/src/vault.rs` | Master key and encryption |
+| `src-tauri/src/qr.rs` | QR codes |
+| `src-tauri/src/android_files.rs`, `android_tls.rs` | File dialogs and TLS on Android |
+| `src-tauri/gen/android/` | The Android project |
+| `ui/` | The page: HTML, CSS and JavaScript without a framework |
+| `scripts/` | Build environment for Linux and Android, and the script that builds and signs the APK |
+
+The network part comes from the `nym-blind-sdk` crate. Cargo downloads it from the `main` branch of the nym-blind repository, and `src-tauri/Cargo.lock` records the exact version. To move to the newest one:
 
 ```bash
-npx tauri android build --apk --target aarch64
+cd src-tauri
+cargo update -p nym-blind-sdk
 ```
 
-The unsigned release APK is written under:
+### Sessions
+
+With each person you have one encrypted connection, which carries several independent streams:
 
 ```text
-src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+connection to one PeerId
+├── control stream   messages, reactions, confirmations
+├── file stream      one per file
+└── file stream      …
 ```
 
-Sign that APK before installing it. Android refuses an unsigned APK and reports that the package is invalid. Install only the signed file, not the `-unsigned` file. Then install the signed file on a phone or emulator that already has USB debugging enabled:
+- The connection opens with the first message, or when the other person writes first. If both start at the same moment, both connections work.
+- A frame on the control stream is JSON with a length of 4 bytes in front, up to 16 KiB. There are three kinds: `chat`, `react` and `ack`.
+- A file stream starts with the name, size and checksum, then carries the content, and ends with a confirmation from the receiver.
+
+### Delivery
+
+Every message has a random id. The receiver stores it and only then answers with an `ack` for that id. If it already has the id, it answers again and shows nothing new.
+
+The sender keeps what it has written until the `ack` arrives. When a connection ends, everything without an `ack` returns to the queue, up to 3 times for each message, and then it becomes **Failed**. Of several changes to the same reaction, only the last one is sent again.
+
+A lost peer is noticed by `nym-blind`. See [When the peer cannot be reached](https://github.com/iamdisaster/nym-blind/blob/main/crates/transport/transport.md#when-the-peer-cannot-be-reached).
+
+### Building without system packages
+
+If the WebKitGTK development files are not installed, `scripts/build-env.sh` can use a copy of them in a folder of your own. The default is `~/.local/tauri-sysroot`, and `NYXSER_SYSROOT` changes it. Load the script in the same shell that runs `cargo`:
 
 ```bash
-adb install -r path/to/the-signed.apk
+source scripts/build-env.sh
+cd src-tauri
+cargo build --locked
 ```
 
-On Android, Import Manifest and file attachments open the system file picker. Copy the topology onto the phone first, then import it from that picker. Nyxser stores its own copy in the app data directory.
-
-A phone screen shows the chat list first. Open a conversation to read and send. Use the back arrow to return to the list.
-
-The Android app keeps the mixnet session while it stays in the foreground. It does not run as a background relay, and it does not replace the desktop `--datadir` and `--destroy` commands.
-
-On Android, Nyxser initializes the platform TLS verifier before it connects to the relays. Rebuild and reinstall the APK after that startup change. An older APK can fail on Continue with `Expect rustls-platform-verifier to be initialized`.
-
-## Common failures
-
-| What you see | What it means |
-|---|---|
-| `topology must list at least 4 relays` | The imported file has fewer than 4 relays. |
-| `topology verification failed` | The signed file is invalid, the signatures are incomplete, or pinned authorities do not match. |
-| `topology: ...` | The JSON is not a valid signed manifest or unsigned snapshot. |
-| `failed to connect to the relays` | The relays in the imported copy are not reachable. Re-sign and import after a relay restart. On Android, install an APK built after the platform TLS verifier is initialized. |
-| `master key required` | The data directory is locked. Enter the master key. |
-| `wrong master key` | The entered key does not open this vault. |
-| `close Nyxser before --destroy` | A `nyxser` process is still running. |
-| `--datadir needs a path` | `--datadir` was given without a directory. |
-| Dial or send fails | The other messenger is offline, uses a different topology, or the PeerId is wrong. |
-
-After ephemeral relays restart, an old imported topology still points at the old Nym addresses. Write a new topology from the new relay logs and import that new file.
+If the system has the files, the script does nothing.
