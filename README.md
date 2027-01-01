@@ -70,7 +70,7 @@ The program is `src-tauri/target/release/nyxser`. Cargo downloads `nym-blind` by
 
 ## Quick start
 
-You need a topology file from whoever runs the relays. To try everything alone on one computer, follow [Trying Nyxser on one computer](test_nyxser_local.md) instead.
+You need a topology file from whoever runs the relays. To try everything with relays of your own, follow [Trying Nyxser with your own relays](test_nyxser_local.md) instead.
 
 1. Start `./src-tauri/target/release/nyxser`.
 2. Choose whether to encrypt your local data with a master key.
@@ -102,7 +102,7 @@ Good to know:
 | Document | Content |
 | --- | --- |
 | [Guide](nyxser.md) | Every screen, settings, local data, Android, setting up a network, troubleshooting, how it works inside |
-| [Trying Nyxser on one computer](test_nyxser_local.md) | Four local relays and two windows, step by step |
+| [Trying Nyxser with your own relays](test_nyxser_local.md) | Step by step: two windows on one computer, or a computer and a phone with relays that stay the same |
 | [nym-blind](https://github.com/iamdisaster/nym-blind) | The relays and the transport that Nyxser uses |
 
 ## Privacy: what it covers and what it does not

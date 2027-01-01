@@ -1,6 +1,6 @@
 # Nyxser guide
 
-Everything about using Nyxser, from the first start to what is stored on your disk. For a short introduction, see the [README](README.md). To try it alone first, see [Trying Nyxser on one computer](test_nyxser_local.md).
+Everything about using Nyxser, from the first start to what is stored on your disk. For a short introduction, see the [README](README.md). To try it alone first, see [Trying Nyxser with your own relays](test_nyxser_local.md).
 
 ## Contents
 
@@ -331,7 +331,7 @@ npx tauri android build --debug --apk --target aarch64
 
 Nyxser only reads a topology. The relays and the tools that create the file are in [nym-blind](https://github.com/iamdisaster/nym-blind).
 
-**For a test**, one script starts four relays and writes the file. See [Trying Nyxser on one computer](test_nyxser_local.md).
+**For a test**, one script starts four relays and writes the file. It can also bring back the same relays later, so that the file stays valid. See [Trying Nyxser with your own relays](test_nyxser_local.md).
 
 **For real use**, in short:
 

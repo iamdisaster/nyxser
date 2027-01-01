@@ -1,8 +1,13 @@
-# Trying Nyxser on one computer
+# Trying Nyxser with your own relays
 
-Four relays and two Nyxser windows on the same computer, over the real Nym network. It takes about ten minutes, plus the first build.
+Everything goes over the real Nym network, with four relays that run on your computer. There are two ways:
 
-> This setup is only for trying things out. You run all the relays yourself, and the topology is not signed.
+| You want to | Follow |
+| --- | --- |
+| Try Nyxser once, with two windows on one computer | Steps 1 to 7. About ten minutes, plus the first build |
+| Test again and again, also between a computer and a phone | Step 1, and then [Relays that stay the same](#relays-that-stay-the-same). You hand out the topology only once |
+
+> Both are only for trying things out. You run all the relays yourself, and the topology is not signed.
 
 ## Contents
 
@@ -14,6 +19,7 @@ Four relays and two Nyxser windows on the same computer, over the real Nym netwo
 - [5. Chat](#5-chat)
 - [6. More to try](#6-more-to-try)
 - [7. Clean up](#7-clean-up)
+- [Relays that stay the same](#relays-that-stay-the-same)
 - [If something does not work](#if-something-does-not-work)
 
 ## What you need
@@ -98,13 +104,77 @@ The first message can take several seconds, the next ones are faster. A message 
 rm -r /tmp/nyxser-alice /tmp/nyxser-bob
 ```
 
+## Relays that stay the same
+
+In step 2, the relays get new names and addresses each time, so everybody has to import a new file each time. Here they keep their keys in a folder. You import the file **once** on each device, and it goes on working after every restart.
+
+This example connects a computer and a phone. For the phone, you need the Nyxser app: see [Building the APK](nyxser.md#building-the-apk).
+
+### The first time
+
+**1. Start the relays** with a folder for their keys:
+
+```bash
+cd nym-blind
+STORAGE_DIR=~/my-relays NYM_MODE=nym-development ./scripts/setup_unsigned_topology.sh
+```
+
+This creates `~/my-relays/topology.json`, the file for all your devices.
+
+**2. Open Nyxser on the computer.** In the folder that contains both repositories:
+
+```bash
+./nyxser/src-tauri/target/release/nyxser --datadir ~/nyxser-test
+```
+
+Go on as in [step 3](#3-open-alice), but pick `topology.json` from `~/my-relays`. Before you press **Connect**, turn on **Use this identity next time**.
+
+**3. Copy the file to the phone**, over a USB cable, with any app that sends files, or with `adb`:
+
+```bash
+adb push ~/my-relays/topology.json /sdcard/Download/
+```
+
+**4. Open Nyxser on the phone** and do the same: **Add a file**, pick `topology.json` in the downloads, **Continue**, create an identity, turn on **Use this identity next time**, **Connect**.
+
+**5. Bring the two together.** On the computer, press the QR code button next to your `PeerId` and scan the code with the phone's camera. If the camera does not open Nyxser, press the share button on the phone instead, send yourself the link, and paste it into **New chat** on the computer. Then press **Open conversation** and write.
+
+The phone does not have to be in the same Wi-Fi, and you do not have to open a port. Everything goes through Nym.
+
+### Every other time
+
+**1. Start the same relays** with the same command as before:
+
+```bash
+cd nym-blind
+STORAGE_DIR=~/my-relays NYM_MODE=nym-development ./scripts/setup_unsigned_topology.sh
+```
+
+It must say `The relays are the same as before`.
+
+**2. Connect on both devices.** Open Nyxser, select the entry of your file (**Automatic** is selected at first), and press **Continue**. It connects with the identity from last time, and your chats are still there. If Nyxser was open all the time, press **Disconnect** first.
+
+**To stop the relays**, use the `kill` command that the script printed. If you no longer have it, this stops all relays on the computer:
+
+```bash
+pkill -x blind_relay
+```
+
+### Good to know
+
+- The computer must stay on, and the relays must be running, while anybody uses them.
+- Keep `~/my-relays` secret, and make a backup. Only `topology.json` is meant for others. If a relay loses its keys, the script warns you that everybody needs the new file.
+- More people can take part. Give them the same `topology.json`.
+- To start from zero, stop the relays, delete `~/my-relays`, and begin again with the first time.
+
 ## If something does not work
 
 | What you see | What to do |
 | --- | --- |
 | The script says `timed out … waiting for READY` | Nym is slow to answer. Run it again, or allow more time: `READY_TIMEOUT=300` in front of the command |
 | `failed to connect to the relays` | Check that the relays are still running: `pgrep -x blind_relay` |
-| Messages fail in both directions | The two windows have different topologies. This happens when you run the script again: the relays get new addresses. Import the new file in **both** windows |
+| Messages fail in both directions | The two sides have different topologies. This happens when you run the script again without `STORAGE_DIR`: the relays get new addresses. Import the new file on **both** sides, or use [relays that stay the same](#relays-that-stay-the-same) |
+| `the relays of … are already running` | Nothing to do. They can be used |
 | Everything is slow | Check that you started the relays with `NYM_MODE=nym-development` |
 
 More in the [guide](nyxser.md#troubleshooting).
