@@ -107,7 +107,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             nym_mode: "nym-default".to_string(),
-            gateways: 2,
+            gateways: 1,
             trust_authorities: Vec::new(),
             min_threshold: 0,
             traffic_mode: default_traffic_mode(),
@@ -253,6 +253,7 @@ impl Store {
             .lock()
             .map_err(|_| "vault lock poisoned".to_string())? = Some(key);
         self.encrypt_existing()?;
+        self.hide_names()?;
         self.vault_status()
     }
 
@@ -262,6 +263,14 @@ impl Store {
             .key
             .lock()
             .map_err(|_| "vault lock poisoned".to_string())? = Some(key);
+        if let Err(err) = self.hide_names() {
+            // Stay locked instead of showing a data directory that looks empty.
+            *self
+                .key
+                .lock()
+                .map_err(|_| "vault lock poisoned".to_string())? = None;
+            return Err(err);
+        }
         self.vault_status()
     }
 
@@ -429,7 +438,7 @@ impl Store {
             return Err("identity name is empty".to_string());
         }
         let (_keypair, record) = KeyFile::generate(Some(label.to_string()));
-        let path = self.identity_path(&record.peer_id);
+        let path = self.identity_path(&record.peer_id)?;
         let json = record
             .to_json_pretty()
             .map_err(|e| format!("cannot save identity: {e}"))?;
@@ -442,20 +451,62 @@ impl Store {
     }
 
     pub fn load_persistent(&self, peer_id: &str) -> Result<IdentityKeypair, String> {
-        let path = self.identity_path(peer_id);
+        let path = self.identity_path(peer_id)?;
         let raw = self.read_protected_text(&path)?;
         keypair_from_json(&raw)
     }
 
-    pub fn identity_path(&self, peer_id: &str) -> PathBuf {
-        self.root
-            .join("identities")
-            .join(format!("{peer_id}.key.json"))
+    fn identity_path(&self, peer_id: &str) -> Result<PathBuf, String> {
+        let name = self.disk_name("identities", &format!("{peer_id}.key.json"))?;
+        Ok(self.root.join("identities").join(name))
+    }
+
+    /// The name of an entry on disk. `dir` and `name` are the readable ones.
+    ///
+    /// Readable names contain PeerIds and the names of exchanged files. With a
+    /// master key, a keyed hash takes their place, so that they can be found
+    /// only by someone who has the key.
+    fn disk_name(&self, dir: &str, name: &str) -> Result<String, String> {
+        match self.unlocked_key()? {
+            Some(key) => Ok(vault::hidden_name(&key, dir, name)),
+            None if self.vault_enabled()? => Err("master key required".to_string()),
+            None => Ok(name.to_string()),
+        }
+    }
+
+    fn conversations_dir(&self, local_peer_id: &str) -> Result<PathBuf, String> {
+        let name = self.disk_name("messages", local_peer_id)?;
+        Ok(self.root.join("messages").join(name))
+    }
+
+    fn conversation_path(&self, local_peer_id: &str, peer_id: &str) -> Result<PathBuf, String> {
+        let name = self.disk_name(
+            &format!("messages/{local_peer_id}"),
+            &format!("{peer_id}.jsonl"),
+        )?;
+        Ok(self.conversations_dir(local_peer_id)?.join(name))
+    }
+
+    fn conversation_files(&self, local_peer_id: &str) -> Result<Vec<PathBuf>, String> {
+        let dir = self.conversations_dir(local_peer_id)?;
+        if !dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut files = Vec::new();
+        for entry in fs::read_dir(&dir).map_err(|e| format!("cannot read messages: {e}"))? {
+            let path = entry
+                .map_err(|e| format!("cannot read messages: {e}"))?
+                .path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") {
+                files.push(path);
+            }
+        }
+        Ok(files)
     }
 
     pub fn contacts(&self, local_peer_id: &str) -> Result<Vec<Contact>, String> {
         let mut contacts: Vec<Contact> =
-            self.read_protected_json(&self.contacts_path(local_peer_id), Vec::new())?;
+            self.read_protected_json(&self.contacts_path(local_peer_id)?, Vec::new())?;
         for contact in &mut contacts {
             normalize_contact(contact);
         }
@@ -463,7 +514,7 @@ impl Store {
     }
 
     pub fn save_contacts(&self, local_peer_id: &str, contacts: &[Contact]) -> Result<(), String> {
-        self.write_protected_json(&self.contacts_path(local_peer_id), &contacts)
+        self.write_protected_json(&self.contacts_path(local_peer_id)?, &contacts)
     }
 
     pub fn upsert_contact(
@@ -541,11 +592,7 @@ impl Store {
     }
 
     pub fn delete_conversation(&self, local_peer_id: &str, peer_id: &str) -> Result<(), String> {
-        let path = self
-            .root
-            .join("messages")
-            .join(local_peer_id)
-            .join(format!("{peer_id}.jsonl"));
+        let path = self.conversation_path(local_peer_id, peer_id)?;
         if path.is_file() {
             let existing = self.messages(local_peer_id, peer_id).unwrap_or_default();
             for msg in existing {
@@ -569,7 +616,7 @@ impl Store {
         local_peer_id: &str,
     ) -> Result<std::collections::HashMap<String, u64>, String> {
         self.read_protected_json(
-            &self.reads_path(local_peer_id),
+            &self.reads_path(local_peer_id)?,
             std::collections::HashMap::new(),
         )
     }
@@ -594,13 +641,12 @@ impl Store {
         local_peer_id: &str,
         reads: &std::collections::HashMap<String, u64>,
     ) -> Result<(), String> {
-        self.write_protected_json(&self.reads_path(local_peer_id), reads)
+        self.write_protected_json(&self.reads_path(local_peer_id)?, reads)
     }
 
-    fn reads_path(&self, local_peer_id: &str) -> PathBuf {
-        self.root
-            .join("reads")
-            .join(format!("{local_peer_id}.json"))
+    fn reads_path(&self, local_peer_id: &str) -> Result<PathBuf, String> {
+        let name = self.disk_name("reads", &format!("{local_peer_id}.json"))?;
+        Ok(self.root.join("reads").join(name))
     }
 
     #[cfg(test)]
@@ -617,9 +663,8 @@ impl Store {
         local_peer_id: &str,
         message: &StoredMessage,
     ) -> Result<bool, String> {
-        let dir = self.root.join("messages").join(local_peer_id);
-        vault::ensure_private_dir(&dir)?;
-        let path = dir.join(format!("{}.jsonl", message.peer_id));
+        vault::ensure_private_dir(&self.conversations_dir(local_peer_id)?)?;
+        let path = self.conversation_path(local_peer_id, &message.peer_id)?;
         let mut existing = if path.is_file() {
             self.messages(local_peer_id, &message.peer_id)?
         } else {
@@ -641,11 +686,7 @@ impl Store {
         message_id: &str,
         new_status: &str,
     ) -> Result<Option<StoredMessage>, String> {
-        let path = self
-            .root
-            .join("messages")
-            .join(local_peer_id)
-            .join(format!("{peer_id}.jsonl"));
+        let path = self.conversation_path(local_peer_id, peer_id)?;
         if !path.is_file() {
             return Ok(None);
         }
@@ -671,6 +712,25 @@ impl Store {
         Ok(updated)
     }
 
+    /// Marks messages that a previous run left in the middle as failed. Nothing
+    /// is waiting for them any more, and a failed message can be retried.
+    pub fn fail_unfinished_messages(&self, local_peer_id: &str) -> Result<(), String> {
+        for path in self.conversation_files(local_peer_id)? {
+            let mut messages = self.messages_in(&path)?;
+            let mut changed = false;
+            for item in &mut messages {
+                if matches!(item.status.as_str(), "sending" | "sent" | "receiving") {
+                    item.status = "failed".to_string();
+                    changed = true;
+                }
+            }
+            if changed {
+                self.save_messages_file(&path, &messages)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn apply_reaction(
         &self,
         local_peer_id: &str,
@@ -680,11 +740,7 @@ impl Store {
         emoji: &str,
         remove: bool,
     ) -> Result<Option<StoredMessage>, String> {
-        let path = self
-            .root
-            .join("messages")
-            .join(local_peer_id)
-            .join(format!("{peer_id}.jsonl"));
+        let path = self.conversation_path(local_peer_id, peer_id)?;
         if !path.is_file() {
             return Ok(None);
         }
@@ -711,11 +767,7 @@ impl Store {
         rel_path: Option<&str>,
         status: &str,
     ) -> Result<Option<StoredMessage>, String> {
-        let path = self
-            .root
-            .join("messages")
-            .join(local_peer_id)
-            .join(format!("{peer_id}.jsonl"));
+        let path = self.conversation_path(local_peer_id, peer_id)?;
         if !path.is_file() {
             return Ok(None);
         }
@@ -774,19 +826,22 @@ impl Store {
         if rel.is_absolute() {
             return Err("attachment path must be relative".to_string());
         }
-        let mut parts = rel.components();
-        let Some(Component::Normal(first)) = parts.next() else {
-            return Err("invalid attachment path".to_string());
-        };
-        if first != "files" {
-            return Err("attachment path must reside under files/".to_string());
-        }
-        for comp in parts {
-            if !matches!(comp, Component::Normal(_)) {
-                return Err("attachment path contains disallowed traversal".to_string());
+        let parts: Option<Vec<&str>> = rel
+            .components()
+            .map(|part| match part {
+                Component::Normal(name) => name.to_str(),
+                _ => None,
+            })
+            .collect();
+        match parts.as_deref() {
+            Some(["files", local, name]) => {
+                let dir = self.disk_name("files", local)?;
+                let name = self.disk_name(&format!("files/{local}"), name)?;
+                Ok(self.root.join("files").join(dir).join(name))
             }
+            Some(_) => Err("attachment path must reside under files/".to_string()),
+            None => Err("attachment path contains disallowed traversal".to_string()),
         }
-        Ok(self.root.join(rel))
     }
 
     fn save_messages_file(&self, path: &Path, messages: &[StoredMessage]) -> Result<(), String> {
@@ -804,15 +859,15 @@ impl Store {
         local_peer_id: &str,
         peer_id: &str,
     ) -> Result<Vec<StoredMessage>, String> {
-        let path = self
-            .root
-            .join("messages")
-            .join(local_peer_id)
-            .join(format!("{peer_id}.jsonl"));
+        let path = self.conversation_path(local_peer_id, peer_id)?;
         if !path.is_file() {
             return Ok(Vec::new());
         }
-        let raw = self.read_protected_text(&path)?;
+        self.messages_in(&path)
+    }
+
+    fn messages_in(&self, path: &Path) -> Result<Vec<StoredMessage>, String> {
+        let raw = self.read_protected_text(path)?;
         let mut messages = Vec::new();
         for line in raw.lines() {
             if line.trim().is_empty() {
@@ -832,24 +887,18 @@ impl Store {
             return Ok(Vec::new());
         }
         let contacts = self.contacts(local_peer_id)?;
-        let dir = self.root.join("messages").join(local_peer_id);
-        if !dir.is_dir() {
-            return Ok(Vec::new());
-        }
         let mut hits = Vec::new();
-        let entries = fs::read_dir(&dir).map_err(|e| format!("cannot search messages: {e}"))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| format!("cannot search messages: {e}"))?;
-            let path = entry.path();
-            let Some(peer_id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+        for path in self.conversation_files(local_peer_id)? {
+            let messages = self.messages_in(&path)?;
+            let Some(peer_id) = messages.first().map(|message| message.peer_id.clone()) else {
                 continue;
             };
             let name = contacts
                 .iter()
                 .find(|contact| contact.peer_id == peer_id)
                 .map(|contact| contact.name.clone())
-                .unwrap_or_else(|| peer_id.to_string());
-            for message in self.messages(local_peer_id, peer_id)? {
+                .unwrap_or_else(|| peer_id.clone());
+            for message in messages {
                 if message.text.to_lowercase().contains(&query)
                     || name.to_lowercase().contains(&query)
                 {
@@ -868,10 +917,9 @@ impl Store {
         Ok(hits)
     }
 
-    fn contacts_path(&self, local_peer_id: &str) -> PathBuf {
-        self.root
-            .join("contacts")
-            .join(format!("{local_peer_id}.json"))
+    fn contacts_path(&self, local_peer_id: &str) -> Result<PathBuf, String> {
+        let name = self.disk_name("contacts", &format!("{local_peer_id}.json"))?;
+        Ok(self.root.join("contacts").join(name))
     }
 
     fn unlocked_key(&self) -> Result<Option<Zeroizing<[u8; 32]>>, String> {
@@ -969,6 +1017,70 @@ impl Store {
         }
         Ok(())
     }
+
+    /// Gives files that still have a readable name a hidden one. Older versions
+    /// kept readable names, even with a master key.
+    fn hide_names(&self) -> Result<(), String> {
+        for kind in ["identities", "contacts", "reads"] {
+            self.hide_names_in(&self.root.join(kind), kind, &self.root.join(kind))?;
+        }
+        for kind in ["messages", "files"] {
+            for (dir, local) in readable_entries(&self.root.join(kind))? {
+                if !dir.is_dir() {
+                    continue;
+                }
+                let hidden = self.root.join(kind).join(self.disk_name(kind, &local)?);
+                self.hide_names_in(&dir, &format!("{kind}/{local}"), &hidden)?;
+                // Stays if something in it could not be moved.
+                let _ = fs::remove_dir(&dir);
+            }
+        }
+        Ok(())
+    }
+
+    fn hide_names_in(&self, from: &Path, readable_dir: &str, to: &Path) -> Result<(), String> {
+        for (old, name) in readable_entries(from)? {
+            if !old.is_file() {
+                continue;
+            }
+            if name.starts_with('.') && name.ends_with(".tmp") {
+                // An interrupted write. The file it was meant for is still there.
+                let _ = fs::remove_file(&old);
+                continue;
+            }
+            let new = to.join(self.disk_name(readable_dir, &name)?);
+            let content = self.read_protected(&old)?;
+            if new.is_file() {
+                // Left over if Nyxser was stopped right here the last time.
+                if self.read_protected(&new)? != content {
+                    tracing::warn!("{} exists under two names, keeping both", new.display());
+                    continue;
+                }
+            } else {
+                // Sealed again, because the name is part of what is authenticated.
+                self.write_protected(&new, &content)?;
+            }
+            fs::remove_file(&old).map_err(|e| format!("cannot remove {}: {e}", old.display()))?;
+        }
+        Ok(())
+    }
+}
+
+/// Entries of a directory that do not have a hidden name yet.
+fn readable_entries(dir: &Path) -> Result<Vec<(PathBuf, String)>, String> {
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))? {
+        let entry = entry.map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+        if let Ok(name) = entry.file_name().into_string() {
+            if !vault::is_hidden_name(&name) {
+                entries.push((entry.path(), name));
+            }
+        }
+    }
+    Ok(entries)
 }
 
 fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -1368,14 +1480,8 @@ mod tests {
         let _ = std::fs::remove_file(locked_root.join("vault.json"));
         let store = super::Store::open(root.clone()).unwrap();
         store.vault_enable("master-key", "master-key").unwrap();
-        let contact_raw =
-            std::fs::read(root.join("contacts").join(format!("{local}.json"))).unwrap();
-        let message_raw = std::fs::read(
-            root.join("messages")
-                .join(&local)
-                .join(format!("{remote}.jsonl")),
-        )
-        .unwrap();
+        let contact_raw = std::fs::read(store.contacts_path(&local).unwrap()).unwrap();
+        let message_raw = std::fs::read(store.conversation_path(&local, &remote).unwrap()).unwrap();
         assert!(contact_raw.starts_with(b"NYX1"));
         assert!(message_raw.starts_with(b"NYX1"));
         assert!(!String::from_utf8_lossy(&contact_raw).contains("john"));
@@ -1388,6 +1494,219 @@ mod tests {
         reopened.vault_unlock("master-key").unwrap();
         assert_eq!(reopened.contacts(&local).unwrap()[0].name, "john");
         assert_eq!(reopened.messages(&local, &remote).unwrap()[0].text, "hello");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// An identity with one contact, one conversation, and one received file.
+    fn fill(store: &super::Store) -> (String, String) {
+        let local = store.create_persistent("me").unwrap().peer_id;
+        let remote = "bb".repeat(32);
+        store.save_contact(&local, &remote, "john").unwrap();
+        store.mark_read(&local, &remote, 10).unwrap();
+        let stored = store
+            .save_attachment_bytes(&local, "0a1b-2c3d", "secret plan.pdf", b"the plan")
+            .unwrap();
+        store
+            .append_message(
+                &local,
+                &super::StoredMessage {
+                    id: "0a1b-2c3d".to_string(),
+                    peer_id: remote.clone(),
+                    text: "look at this".to_string(),
+                    outbound: false,
+                    sent_at_ms: 10,
+                    received_at_ms: 10,
+                    status: "sent".to_string(),
+                    kind: "file".to_string(),
+                    reply_to: None,
+                    reactions: std::collections::BTreeMap::new(),
+                    attachment: Some(super::FileAttachment {
+                        file_name: "secret plan.pdf".to_string(),
+                        mime_type: "application/pdf".to_string(),
+                        size_bytes: 8,
+                        blake3_hex: String::new(),
+                        stored_rel_path: stored,
+                    }),
+                },
+            )
+            .unwrap();
+        (local, remote)
+    }
+
+    fn assert_filled(store: &super::Store, local: &str, remote: &str) {
+        assert_eq!(store.identities().unwrap()[0].peer_id, local);
+        let keypair = store.load_persistent(local).unwrap();
+        assert_eq!(keypair.peer_id().to_string(), local);
+        assert_eq!(store.contacts(local).unwrap()[0].name, "john");
+        assert_eq!(store.reads(local).unwrap()[remote], 10);
+        let message = store.messages(local, remote).unwrap().remove(0);
+        let file = message.attachment.unwrap().stored_rel_path;
+        assert_eq!(store.read_attachment_bytes(&file).unwrap(), b"the plan");
+        assert_eq!(store.search(local, "look").unwrap()[0].peer_id, remote);
+        assert_eq!(store.search(local, "john").unwrap().len(), 1);
+    }
+
+    /// Every path below `root`, relative to it.
+    fn paths_below(root: &std::path::Path) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                found.push(path.strip_prefix(root).unwrap().display().to_string());
+                if path.is_dir() {
+                    dirs.push(path);
+                }
+            }
+        }
+        found
+    }
+
+    fn assert_names_are_hidden(root: &std::path::Path, local: &str, remote: &str) {
+        for path in paths_below(root) {
+            for secret in [local, remote, "0a1b", "secret", "plan", "pdf"] {
+                assert!(!path.contains(secret), "{path} tells {secret}");
+            }
+        }
+    }
+
+    #[test]
+    fn names_on_disk_tell_nothing_with_a_master_key() {
+        let root = std::env::temp_dir().join(format!("nyxser-names-{}", uuid::Uuid::new_v4()));
+        let store = super::Store::open(root.clone()).unwrap();
+        store.vault_enable("master-key", "master-key").unwrap();
+        let (local, remote) = fill(&store);
+        assert_filled(&store, &local, &remote);
+        assert_names_are_hidden(&root, &local, &remote);
+
+        let locked = super::Store::open(root.clone()).unwrap();
+        for error in [
+            locked.messages(&local, &remote).unwrap_err(),
+            locked.search(&local, "look").unwrap_err(),
+            locked.contacts(&local).unwrap_err(),
+            locked.reads(&local).unwrap_err(),
+            locked.load_persistent(&local).unwrap_err(),
+            locked.fail_unfinished_messages(&local).unwrap_err(),
+        ] {
+            assert_eq!(error, "master key required");
+        }
+        locked.vault_unlock("master-key").unwrap();
+        assert_filled(&locked, &local, &remote);
+
+        locked.fail_unfinished_messages(&local).unwrap();
+        assert_eq!(
+            locked.messages(&local, &remote).unwrap()[0].status,
+            "failed"
+        );
+        locked.remove_contact(&local, &remote).unwrap();
+        assert!(locked.messages(&local, &remote).unwrap().is_empty());
+        let left = paths_below(&root.join("files"));
+        assert_eq!(left.len(), 1, "only the empty folder is left: {left:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn readable_names_of_older_versions_are_hidden_on_unlock() {
+        let root = std::env::temp_dir().join(format!("nyxser-old-names-{}", uuid::Uuid::new_v4()));
+        let store = super::Store::open(root.clone()).unwrap();
+        let (local, remote) = fill(&store);
+        // What older versions left behind: sealed files with readable names.
+        *store.key.lock().unwrap() =
+            Some(super::vault::create(&root, "master-key", "master-key").unwrap());
+        store.encrypt_existing().unwrap();
+        let contacts = root.join("contacts").join(format!("{local}.json"));
+        let conversation = root
+            .join("messages")
+            .join(&local)
+            .join(format!("{remote}.jsonl"));
+        let interrupted = root.join("contacts").join(format!(".{local}.json.x.tmp"));
+        std::fs::write(&interrupted, b"half").unwrap();
+        let old_contacts = std::fs::read(&contacts).unwrap();
+        assert!(old_contacts.starts_with(b"NYX1"));
+        assert!(conversation.is_file());
+
+        let store = super::Store::open(root.clone()).unwrap();
+        store.vault_unlock("master-key").unwrap();
+        assert_filled(&store, &local, &remote);
+        assert_names_are_hidden(&root, &local, &remote);
+
+        // Stopped after the new file was written and before the old one was removed.
+        std::fs::write(&contacts, &old_contacts).unwrap();
+        let store = super::Store::open(root.clone()).unwrap();
+        store.vault_unlock("master-key").unwrap();
+        assert_filled(&store, &local, &remote);
+        assert_names_are_hidden(&root, &local, &remote);
+
+        // Two different versions: nothing is thrown away.
+        store.save_contact(&local, &remote, "john").unwrap();
+        store
+            .save_contact(&local, &"cc".repeat(32), "carl")
+            .unwrap();
+        std::fs::write(&contacts, &old_contacts).unwrap();
+        let store = super::Store::open(root.clone()).unwrap();
+        store.vault_unlock("master-key").unwrap();
+        assert_eq!(store.contacts(&local).unwrap().len(), 2);
+        assert!(contacts.is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn names_stay_readable_without_a_master_key() {
+        let root = std::env::temp_dir().join(format!("nyxser-plain-{}", uuid::Uuid::new_v4()));
+        let store = super::Store::open(root.clone()).unwrap();
+        store.vault_skip().unwrap();
+        let (local, remote) = fill(&store);
+        assert_filled(&store, &local, &remote);
+        assert!(root
+            .join("messages")
+            .join(&local)
+            .join(format!("{remote}.jsonl"))
+            .is_file());
+        for bad in ["/etc/passwd", "files/a/../b", "files/a", "messages/a/b", ""] {
+            assert!(store.read_attachment_bytes(bad).is_err(), "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn unfinished_messages_of_an_earlier_run_become_failed() {
+        let root = std::env::temp_dir().join(format!("nyxser-unfinished-{}", uuid::Uuid::new_v4()));
+        let store = super::Store::open(root.clone()).unwrap();
+        store.vault_skip().unwrap();
+        let local = "11".repeat(32);
+        let remote = "22".repeat(32);
+        store.fail_unfinished_messages(&local).unwrap();
+
+        for (n, status) in ["sending", "sent", "receiving", "delivered", "failed"]
+            .into_iter()
+            .enumerate()
+        {
+            let message = super::StoredMessage {
+                id: status.to_string(),
+                peer_id: remote.clone(),
+                text: "hello".to_string(),
+                outbound: status != "receiving",
+                sent_at_ms: n as u64,
+                received_at_ms: n as u64,
+                status: status.to_string(),
+                kind: "text".to_string(),
+                reply_to: None,
+                reactions: std::collections::BTreeMap::new(),
+                attachment: None,
+            };
+            assert!(store.upsert_message(&local, &message).unwrap());
+        }
+        store.fail_unfinished_messages(&local).unwrap();
+        let statuses: Vec<String> = store
+            .messages(&local, &remote)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.status)
+            .collect();
+        assert_eq!(
+            statuses,
+            ["failed", "failed", "failed", "delivered", "failed"]
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -15,6 +15,8 @@ use zeroize::Zeroizing;
 const MAGIC: &[u8; 4] = b"NYX1";
 const VERIFIER: &[u8] = b"nyxser-vault-v1";
 const MIN_KEY_LEN: usize = 8;
+/// Half the length of a PeerId in hex, so the two cannot be confused.
+const HIDDEN_NAME_LEN: usize = 32;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VaultFile {
@@ -138,6 +140,23 @@ pub fn unlock(root: &Path, master_key: &str) -> Result<Zeroizing<[u8; 32]>, Stri
         return Err("wrong master key".to_string());
     }
     Ok(key)
+}
+
+/// The name on disk for the entry `name` in the directory `dir`. The extension
+/// stays, except for exchanged files, where it would tell what kind they are.
+pub fn hidden_name(key: &[u8; 32], dir: &str, name: &str) -> String {
+    let name_key = Zeroizing::new(blake3::derive_key("nyxser file names v1", key));
+    let hash = blake3::keyed_hash(&name_key, format!("{dir}/{name}").as_bytes()).to_hex();
+    let extension = match name.find('.') {
+        Some(dot) if !dir.starts_with("files") => &name[dot..],
+        _ => "",
+    };
+    format!("{}{extension}", &hash[..HIDDEN_NAME_LEN])
+}
+
+pub fn is_hidden_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default();
+    stem.len() == HIDDEN_NAME_LEN && stem.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 pub fn is_sealed(bytes: &[u8]) -> bool {
@@ -270,7 +289,7 @@ fn write_vault(root: &Path, vault: &VaultFile) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{create, open, seal, unlock};
+    use super::{create, hidden_name, is_hidden_name, open, seal, unlock};
 
     #[test]
     fn master_key_round_trip_and_rejects_wrong_key() {
@@ -288,5 +307,30 @@ mod tests {
         let opened = unlock(&root, "correct horse").unwrap();
         assert_eq!(open(&opened, b"contacts/a.json", &sealed).unwrap(), b"secret");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn hidden_names_depend_on_key_directory_and_name() {
+        let peer = "ab".repeat(32);
+        let name = format!("{peer}.jsonl");
+        let hidden = hidden_name(&[1; 32], "messages/me", &name);
+        assert!(hidden.ends_with(".jsonl"));
+        assert!(is_hidden_name(&hidden));
+        assert!(!hidden.contains(&peer[..8]));
+        assert_eq!(hidden, hidden_name(&[1; 32], "messages/me", &name));
+        assert_ne!(hidden, hidden_name(&[2; 32], "messages/me", &name));
+        assert_ne!(hidden, hidden_name(&[1; 32], "messages/you", &name));
+
+        let photo = hidden_name(&[1; 32], "files/me", "1234_holiday.jpg");
+        assert!(is_hidden_name(&photo));
+        assert!(!photo.contains('.'));
+
+        for readable in [
+            name.as_str(),
+            peer.as_str(),
+            "0a1b2c3d-0000-4000-8000-000000000000_holiday.jpg",
+        ] {
+            assert!(!is_hidden_name(readable), "{readable}");
+        }
     }
 }

@@ -1,5 +1,6 @@
 //! Android file picking. Dialogs return content URIs, so picked bytes are copied
 //! into the app cache before the rest of Nyxser reads a normal filesystem path.
+//! Those copies are not encrypted, so they are deleted as soon as they are used.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,29 @@ pub async fn save_bytes(
         return Ok(None);
     };
     write_picked(app, picked, bytes).await.map(Some)
+}
+
+/// Deletes the copy of a picked file. Does nothing for any other path.
+pub fn forget_copy(app: &AppHandle, path: &str) {
+    if let Ok(dir) = cache_dir(app) {
+        let path = Path::new(path);
+        if path.parent() == Some(dir.as_path()) {
+            if let Err(err) = std::fs::remove_file(path) {
+                tracing::warn!("cannot delete the copy of a picked file: {err}");
+            }
+        }
+    }
+}
+
+/// Deletes copies that were picked and never used.
+pub fn forget_all_copies(app: &AppHandle) {
+    if let Ok(dir) = cache_dir(app) {
+        if dir.is_dir() {
+            if let Err(err) = std::fs::remove_dir_all(&dir) {
+                tracing::warn!("cannot delete the copies of picked files: {err}");
+            }
+        }
+    }
 }
 
 async fn pick_file(

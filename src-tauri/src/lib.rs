@@ -190,10 +190,16 @@ async fn pick_attachment_file(app: tauri::AppHandle) -> Result<Option<String>, S
 
 #[tauri::command]
 async fn import_topology_file(
+    app: tauri::AppHandle,
     state: tauri::State<'_, Arc<ChatState>>,
     path: String,
 ) -> Result<TopologyRecord, String> {
-    import_topology(&state, path).await
+    let imported = import_topology(&state, path.clone()).await;
+    #[cfg(target_os = "android")]
+    android_files::forget_copy(&app, &path);
+    #[cfg(not(target_os = "android"))]
+    let _ = app;
+    imported
 }
 
 #[tauri::command]
@@ -303,15 +309,21 @@ async fn send_attachment(
     caption: String,
     reply_to_id: Option<String>,
 ) -> Result<StoredMessage, String> {
-    send_file(
-        app,
+    let sent = send_file(
+        app.clone(),
         Arc::clone(&state),
         peer_id,
-        file_path,
+        file_path.clone(),
         caption,
         reply_to_id,
     )
-    .await
+    .await;
+    // After an error, the file is still attached and can be sent again.
+    #[cfg(target_os = "android")]
+    if sent.is_ok() {
+        android_files::forget_copy(&app, &file_path);
+    }
+    sent
 }
 
 #[tauri::command]
@@ -548,6 +560,8 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            android_files::forget_all_copies(app.handle());
             let store = open_store(app.handle())?;
             let state = ChatState::new(store).map_err(|e| e.to_string())?;
             app.manage(Arc::new(state));

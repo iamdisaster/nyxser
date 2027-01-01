@@ -1,7 +1,7 @@
 [package]
 name = "nyxser"
 version = "0.1.0"
-description = "Anonymous messenger over nym-blind-transport"
+description = "Anonymous messenger over nym-blind"
 edition = "2021"
 rust-version = "1.81"
 

@@ -48,6 +48,8 @@ pub const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_INLINE_PREVIEW_BYTES: usize = 8 * 1024 * 1024;
 const FILE_CHUNK_SIZE: usize = 16 * 1024;
 const MAX_EPHEMERAL_FILE_RAM: usize = 64 * 1024 * 1024;
+/// How many times a message is sent again on its own after its session is lost.
+const MAX_RESENDS: u32 = 3;
 const ALLOWED_REACTIONS: &[&str] = &["👍", "❤️", "🔥", "😂", "👀", "🎉"];
 
 #[derive(Clone, Default)]
@@ -218,9 +220,18 @@ struct ActiveIdentity {
     persistent: bool,
 }
 
+#[derive(Clone)]
 struct QueuedControlItem {
     wire: WireMessage,
     track_status: bool,
+    resends: u32,
+}
+
+/// An item handed to a session that the peer has not acknowledged yet.
+struct UnconfirmedItem {
+    session_id: u64,
+    written: bool,
+    item: QueuedControlItem,
 }
 
 struct Inner {
@@ -234,6 +245,10 @@ struct Inner {
     dial_locks: HashMap<String, Arc<Mutex<()>>>,
     outbound_queues: HashMap<String, VecDeque<QueuedControlItem>>,
     active_flushers: HashSet<String>,
+    /// Per peer, in send order. Sent again when their session is lost.
+    unconfirmed: HashMap<String, Vec<UnconfirmedItem>>,
+    /// Sessions that can still carry messages, including replaced ones.
+    live_sessions: HashSet<u64>,
     memory_contacts: Vec<Contact>,
     memory_messages: HashMap<String, Vec<StoredMessage>>,
     memory_reads: HashMap<String, u64>,
@@ -244,6 +259,57 @@ struct Inner {
     generation: u64,
     next_session_id: u64,
     detail: String,
+}
+
+impl Inner {
+    fn track_unconfirmed(&mut self, peer_id: &str, session_id: u64, item: &QueuedControlItem) {
+        let list = self.unconfirmed.entry(peer_id.to_string()).or_default();
+        list.retain(|other| {
+            let old = &other.item.wire;
+            // Only the last state of a reaction matters. Sending an older one
+            // again could undo it.
+            let superseded = item.wire.kind == "react"
+                && old.kind == "react"
+                && old.target_id == item.wire.target_id
+                && old.emoji == item.wire.emoji;
+            old.id != item.wire.id && !superseded
+        });
+        list.push(UnconfirmedItem {
+            session_id,
+            written: false,
+            item: item.clone(),
+        });
+    }
+
+    fn forget_unconfirmed(&mut self, peer_id: &str, id: &str) {
+        if let Some(list) = self.unconfirmed.get_mut(peer_id) {
+            list.retain(|other| other.item.wire.id != id);
+            if list.is_empty() {
+                self.unconfirmed.remove(peer_id);
+            }
+        }
+    }
+
+    /// The peer has this item. It must not be sent again.
+    fn confirm(&mut self, peer_id: &str, id: &str) {
+        self.forget_unconfirmed(peer_id, id);
+        if let Some(queue) = self.outbound_queues.get_mut(peer_id) {
+            queue.retain(|item| item.wire.id != id);
+        }
+    }
+
+    fn take_lost(&mut self, peer_id: &str, session_id: u64) -> Vec<QueuedControlItem> {
+        let Some(list) = self.unconfirmed.remove(peer_id) else {
+            return Vec::new();
+        };
+        let (lost, kept): (Vec<_>, Vec<_>) = list
+            .into_iter()
+            .partition(|entry| entry.written && entry.session_id == session_id);
+        if !kept.is_empty() {
+            self.unconfirmed.insert(peer_id.to_string(), kept);
+        }
+        lost.into_iter().map(|entry| entry.item).collect()
+    }
 }
 
 pub struct ChatState {
@@ -265,6 +331,8 @@ impl ChatState {
                 dial_locks: HashMap::new(),
                 outbound_queues: HashMap::new(),
                 active_flushers: HashSet::new(),
+                unconfirmed: HashMap::new(),
+                live_sessions: HashSet::new(),
                 memory_contacts: Vec::new(),
                 memory_messages: HashMap::new(),
                 memory_reads: HashMap::new(),
@@ -545,6 +613,12 @@ pub async fn connect_identity(
         } else if remember {
             return Err("Remember me is only available for a persistent identity".to_string());
         }
+        if persistent {
+            // Left over from a run that ended before the peer confirmed them.
+            if let Err(err) = inner.store.fail_unfinished_messages(&peer_id) {
+                tracing::warn!("cannot update unfinished messages: {err}");
+            }
+        }
         inner.identity = Some(ActiveIdentity {
             keypair: keypair.clone(),
             label,
@@ -557,6 +631,8 @@ pub async fn connect_identity(
         inner.memory_files_bytes = 0;
         inner.outbound_queues.clear();
         inner.active_flushers.clear();
+        inner.unconfirmed.clear();
+        inner.live_sessions.clear();
         inner.dial_locks.clear();
         inner.detail = "Connecting to the topology relays…".to_string();
         (keypair, topology, inner.settings.clone())
@@ -658,6 +734,14 @@ pub async fn disconnect(
                 }
             }
         }
+        for (peer_id, list) in inner.unconfirmed.drain() {
+            for entry in list {
+                if entry.item.track_status {
+                    stranded.push((peer_id.clone(), entry.item.wire.id));
+                }
+            }
+        }
+        inner.live_sessions.clear();
         inner.active_flushers.clear();
         inner.dial_locks.clear();
         inner.generation = inner.generation.wrapping_add(1);
@@ -681,8 +765,13 @@ pub async fn disconnect(
     if let Some(task) = accept_task {
         task.abort();
     }
-    for mux in muxes {
-        mux.go_away().await;
+    // Each one can wait for a peer that no longer answers, so close them together.
+    let closing: Vec<_> = muxes
+        .into_iter()
+        .map(|mux| tauri::async_runtime::spawn(async move { mux.go_away().await }))
+        .collect();
+    for task in closing {
+        let _ = task.await;
     }
 
     {
@@ -1107,6 +1196,7 @@ pub async fn delete_conversation(state: &ChatState, peer_id: String) -> Result<(
         .ok_or_else(|| "select an identity first".to_string())?;
     let local = identity.keypair.peer_id().to_string();
     let persistent = identity.persistent;
+    inner.unconfirmed.remove(&peer_id);
     if persistent {
         inner.store.delete_conversation(&local, &peer_id)?;
         let saved = inner
@@ -1146,7 +1236,9 @@ pub async fn remove_contact(state: &ChatState, peer_id: String) -> Result<(), St
         .as_ref()
         .ok_or_else(|| "select an identity first".to_string())?;
     let local = identity.keypair.peer_id().to_string();
-    if identity.persistent {
+    let persistent = identity.persistent;
+    inner.unconfirmed.remove(&peer_id);
+    if persistent {
         inner.store.remove_contact(&local, &peer_id)?;
     } else {
         inner
@@ -1883,30 +1975,99 @@ async fn enqueue_outbound(
     wire: WireMessage,
     track_status: bool,
 ) {
+    let item = QueuedControlItem {
+        wire,
+        track_status,
+        resends: 0,
+    };
     let maybe_spawn = {
         let mut inner = state.inner.lock().await;
         inner
             .outbound_queues
             .entry(peer_id.clone())
             .or_default()
-            .push_back(QueuedControlItem { wire, track_status });
-        if inner.active_flushers.insert(peer_id.clone()) {
-            let shutdown_rx = inner
-                .shutdown_tx
-                .as_ref()
-                .map(watch::Sender::subscribe)
-                .unwrap_or_else(|| watch::channel(false).1);
-            Some((inner.generation, shutdown_rx))
-        } else {
-            None
-        }
+            .push_back(item);
+        claim_flusher(&mut inner, &peer_id)
     };
-
     if let Some((generation, shutdown_rx)) = maybe_spawn {
         tauri::async_runtime::spawn(async move {
             peer_flush_worker(sink, state, peer_id, generation, shutdown_rx).await;
         });
     }
+}
+
+/// Returns what a new flush worker needs, or `None` if this peer already has one.
+fn claim_flusher(inner: &mut Inner, peer_id: &str) -> Option<(u64, watch::Receiver<bool>)> {
+    if !inner.active_flushers.insert(peer_id.to_string()) {
+        return None;
+    }
+    let shutdown_rx = inner
+        .shutdown_tx
+        .as_ref()
+        .map(watch::Sender::subscribe)
+        .unwrap_or_else(|| watch::channel(false).1);
+    Some((inner.generation, shutdown_rx))
+}
+
+/// A session can no longer carry messages. Whatever the peer had not confirmed
+/// goes back to the queue. The peer ignores an id it already has, so a message
+/// that did arrive is not shown twice.
+///
+/// Returns a plain boxed future because a flush worker can attach a session,
+/// and a session that ends can start a flush worker.
+fn session_ended(
+    sink: EventSink,
+    state: Arc<ChatState>,
+    peer_id: String,
+    generation: u64,
+    session_id: u64,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+    Box::pin(async move {
+        evict_session(&state, &peer_id, generation, session_id).await;
+        let (mut again, given_up): (Vec<_>, Vec<_>) = {
+            let mut inner = state.inner.lock().await;
+            if inner.generation != generation {
+                return;
+            }
+            inner.live_sessions.remove(&session_id);
+            inner
+                .take_lost(&peer_id, session_id)
+                .into_iter()
+                .partition(|item| item.resends < MAX_RESENDS)
+        };
+        // Before they are queued: a running worker may be quick to report a
+        // newer status.
+        for (items, status) in [(&again, "sending"), (&given_up, "failed")] {
+            for item in items.iter().filter(|item| item.track_status) {
+                if let Ok(Some(updated)) =
+                    set_message_status(&state, &peer_id, &item.wire.id, status).await
+                {
+                    sink.emit("chat-message", &updated);
+                }
+            }
+        }
+        if again.is_empty() {
+            return;
+        }
+        let maybe_spawn = {
+            let mut inner = state.inner.lock().await;
+            if inner.generation != generation {
+                // Disconnected meanwhile. The next connect marks them as failed.
+                return;
+            }
+            let queue = inner.outbound_queues.entry(peer_id.clone()).or_default();
+            while let Some(mut item) = again.pop() {
+                item.resends += 1;
+                queue.push_front(item);
+            }
+            claim_flusher(&mut inner, &peer_id)
+        };
+        if let Some((generation, shutdown_rx)) = maybe_spawn {
+            tauri::async_runtime::spawn(async move {
+                peer_flush_worker(sink, state, peer_id, generation, shutdown_rx).await;
+            });
+        }
+    })
 }
 
 async fn peer_flush_worker(
@@ -1919,16 +2080,19 @@ async fn peer_flush_worker(
     loop {
         if *shutdown_rx.borrow() {
             fail_queued_messages(&sink, &state, &peer_id, None).await;
-            state.inner.lock().await.active_flushers.remove(&peer_id);
             return;
         }
 
         let next_item = {
             let mut inner = state.inner.lock().await;
-            if inner.generation != generation
-                || (inner.node.is_none() && !inner.sessions.contains_key(&peer_id))
-            {
+            if inner.generation != generation {
                 inner.active_flushers.remove(&peer_id);
+                return;
+            }
+            if inner.node.is_none() && !inner.sessions.contains_key(&peer_id) {
+                drop(inner);
+                let error = Some("messenger is not connected".to_string());
+                fail_queued_messages(&sink, &state, &peer_id, error).await;
                 return;
             }
             match inner
@@ -1964,6 +2128,12 @@ async fn peer_flush_worker(
                 }
             };
 
+            // Before the write: the acknowledgement can arrive before we get back here.
+            state
+                .inner
+                .lock()
+                .await
+                .track_unconfirmed(&peer_id, handle.session_id, &next_item);
             let (tx, rx) = oneshot::channel();
             let send_res = handle
                 .control_tx
@@ -1974,6 +2144,11 @@ async fn peer_flush_worker(
                 .await;
 
             if send_res.is_err() {
+                state
+                    .inner
+                    .lock()
+                    .await
+                    .forget_unconfirmed(&peer_id, &next_item.wire.id);
                 evict_session(&state, &peer_id, generation, handle.session_id).await;
                 last_error = Some("session closed before message could be sent".to_string());
                 continue;
@@ -1999,9 +2174,35 @@ async fn peer_flush_worker(
                         }
                     }
                     delivered_to_stream = true;
+                    let session_is_gone = {
+                        let mut inner = state.inner.lock().await;
+                        if let Some(entry) = inner.unconfirmed.get_mut(&peer_id).and_then(|list| {
+                            list.iter_mut()
+                                .find(|e| e.item.wire.id == next_item.wire.id)
+                        }) {
+                            entry.written = true;
+                        }
+                        !inner.live_sessions.contains(&handle.session_id)
+                    };
+                    if session_is_gone {
+                        // It ended while this item was being written.
+                        session_ended(
+                            sink.clone(),
+                            Arc::clone(&state),
+                            peer_id.clone(),
+                            generation,
+                            handle.session_id,
+                        )
+                        .await;
+                    }
                     break;
                 }
                 Err(err) => {
+                    state
+                        .inner
+                        .lock()
+                        .await
+                        .forget_unconfirmed(&peer_id, &next_item.wire.id);
                     evict_session(&state, &peer_id, generation, handle.session_id).await;
                     last_error = Some(err);
                     if *shutdown_rx.borrow() {
@@ -2020,7 +2221,6 @@ async fn peer_flush_worker(
                 }
             }
             fail_queued_messages(&sink, &state, &peer_id, last_error).await;
-            state.inner.lock().await.active_flushers.remove(&peer_id);
             return;
         }
     }
@@ -2034,6 +2234,9 @@ async fn fail_queued_messages(
 ) {
     let drained: Vec<QueuedControlItem> = {
         let mut inner = state.inner.lock().await;
+        // In the same step, so that a message queued right after this starts a
+        // new worker instead of waiting for one that is leaving.
+        inner.active_flushers.remove(peer_id);
         inner
             .outbound_queues
             .remove(peer_id)
@@ -2216,6 +2419,8 @@ where
     let (handle, mut writer_shutdown, acceptor_shutdown) = {
         let mut inner = state.inner.lock().await;
         if inner.generation != generation || (inner.node.is_none() && inner.shutdown_tx.is_none()) {
+            // Closing can take seconds if the peer is gone. Every command needs this lock.
+            drop(inner);
             mux.go_away().await;
             return Err("messenger disconnected before the session was attached".to_string());
         }
@@ -2231,6 +2436,7 @@ where
             traffic_mode,
         };
         inner.sessions.insert(peer_id.clone(), handle.clone());
+        inner.live_sessions.insert(session_id);
         let rx = inner
             .shutdown_tx
             .as_ref()
@@ -2308,6 +2514,14 @@ where
                 }
             }
         }
+        session_ended(
+            writer_sink,
+            writer_state,
+            writer_peer,
+            generation,
+            session_id,
+        )
+        .await;
         if let Some(mut s) = ctrl_stream {
             let _ = s.shutdown().await;
         }
@@ -2395,7 +2609,14 @@ async fn run_mux_acceptor(
             }
         });
     }
-    evict_session(&state, &peer_id, generation, session_id).await;
+    session_ended(
+        sink.clone(),
+        Arc::clone(&state),
+        peer_id.clone(),
+        generation,
+        session_id,
+    )
+    .await;
     sink.emit("tunnel-changed", &peer_id);
 }
 
@@ -2444,7 +2665,11 @@ async fn handle_inbound_control_stream(
                         sink.emit("contacts-changed", ());
                     }
                     Ok(false) => {}
-                    Err(err) => sink.emit("chat-error", err),
+                    Err(err) => {
+                        // Not saved here, so do not tell the sender it was delivered.
+                        sink.emit("chat-error", err);
+                        continue;
+                    }
                 }
                 dispatch_ack(&state, &peer_id, &ack_tx, &frame.id, recv_ms).await;
             }
@@ -2471,6 +2696,7 @@ async fn handle_inbound_control_stream(
             }
             Ok(Some(frame)) if frame.kind == "ack" => {
                 if !frame.id.is_empty() {
+                    state.inner.lock().await.confirm(&peer_id, &frame.id);
                     if let Ok(Some(updated)) =
                         set_message_status(&state, &peer_id, &frame.id, "delivered").await
                     {
@@ -2977,6 +3203,283 @@ mod tests {
             inner.shutdown_tx = Some(shutdown_tx);
         }
         (state, id.peer_id, root)
+    }
+
+    async fn attach(
+        state: &Arc<ChatState>,
+        peer_id: &str,
+        transport: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+        role: MuxRole,
+    ) -> SessionHandle {
+        attach_mux_transport(
+            EventSink::none(),
+            Arc::clone(state),
+            peer_id.to_string(),
+            transport,
+            None,
+            role,
+            1,
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn send(state: &Arc<ChatState>, peer_id: &str, text: &str) -> StoredMessage {
+        send_chat_with_sink(
+            EventSink::none(),
+            Arc::clone(state),
+            peer_id.to_string(),
+            text.to_string(),
+            None,
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn status_of(state: &Arc<ChatState>, peer_id: &str, id: &str) -> String {
+        let messages = load_messages(state, peer_id.to_string()).await.unwrap();
+        messages.into_iter().find(|m| m.id == id).unwrap().status
+    }
+
+    async fn wait_for_status(state: &Arc<ChatState>, peer_id: &str, id: &str, wanted: &str) {
+        for _ in 0..300 {
+            if status_of(state, peer_id, id).await == wanted {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let status = status_of(state, peer_id, id).await;
+        panic!("message is {status:?}, expected {wanted:?}");
+    }
+
+    async fn texts(state: &Arc<ChatState>, peer_id: &str) -> Vec<String> {
+        let messages = load_messages(state, peer_id.to_string()).await.unwrap();
+        messages.into_iter().map(|m| m.text).collect()
+    }
+
+    /// A tunnel to a peer that is gone: it takes data and never answers.
+    struct SilentTunnel;
+
+    impl AsyncRead for SilentTunnel {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            _: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Pending
+        }
+    }
+
+    impl AsyncWrite for SilentTunnel {
+        fn poll_write(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            data: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::task::Poll::Ready(Ok(data.len()))
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Pending
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Pending
+        }
+    }
+
+    #[tokio::test]
+    async fn unconfirmed_messages_are_sent_again_when_their_session_is_lost() {
+        let (alice_state, alice_peer, alice_dir) = setup_test_peer("alice-lost").await;
+        let (bob_state, bob_peer, bob_dir) = setup_test_peer("bob-lost").await;
+
+        // The old tunnel takes both messages, but Bob never gets them.
+        let (a_old, b_old) = tokio::io::duplex(32 * 1024);
+        attach(&alice_state, &bob_peer, a_old, MuxRole::Client).await;
+        let first = send(&alice_state, &bob_peer, "first").await;
+        let second = send(&alice_state, &bob_peer, "second").await;
+        wait_for_status(&alice_state, &bob_peer, &second.id, "sent").await;
+
+        // A new tunnel works, and then the old one is found dead.
+        let (a_new, b_new) = tokio::io::duplex(32 * 1024);
+        attach(&bob_state, &alice_peer, b_new, MuxRole::Server).await;
+        attach(&alice_state, &bob_peer, a_new, MuxRole::Client).await;
+        drop(b_old);
+
+        wait_for_status(&alice_state, &bob_peer, &first.id, "delivered").await;
+        wait_for_status(&alice_state, &bob_peer, &second.id, "delivered").await;
+        assert_eq!(texts(&bob_state, &alice_peer).await, ["first", "second"]);
+        assert!(alice_state.inner.lock().await.unconfirmed.is_empty());
+
+        let _ = disconnect(None, alice_state).await;
+        let _ = disconnect(None, bob_state).await;
+        let _ = std::fs::remove_dir_all(alice_dir);
+        let _ = std::fs::remove_dir_all(bob_dir);
+    }
+
+    #[tokio::test]
+    async fn a_lost_acknowledgement_does_not_show_the_message_twice() {
+        let (alice_state, alice_peer, alice_dir) = setup_test_peer("alice-ack").await;
+        let (bob_state, bob_peer, bob_dir) = setup_test_peer("bob-ack").await;
+
+        // Bob already has the message, but Alice never heard back.
+        let (a_old, b_old) = tokio::io::duplex(32 * 1024);
+        attach(&alice_state, &bob_peer, a_old, MuxRole::Client).await;
+        let message = send(&alice_state, &bob_peer, "only once").await;
+        wait_for_status(&alice_state, &bob_peer, &message.id, "sent").await;
+        let mut arrived = message.clone();
+        arrived.peer_id = alice_peer.clone();
+        arrived.outbound = false;
+        arrived.status = "delivered".to_string();
+        assert!(upsert_message_record(&bob_state, &arrived).await.unwrap());
+
+        let (a_new, b_new) = tokio::io::duplex(32 * 1024);
+        attach(&bob_state, &alice_peer, b_new, MuxRole::Server).await;
+        attach(&alice_state, &bob_peer, a_new, MuxRole::Client).await;
+        drop(b_old);
+
+        wait_for_status(&alice_state, &bob_peer, &message.id, "delivered").await;
+        assert_eq!(texts(&bob_state, &alice_peer).await, ["only once"]);
+
+        let _ = disconnect(None, alice_state).await;
+        let _ = disconnect(None, bob_state).await;
+        let _ = std::fs::remove_dir_all(alice_dir);
+        let _ = std::fs::remove_dir_all(bob_dir);
+    }
+
+    #[tokio::test]
+    async fn an_unconfirmed_message_fails_when_the_peer_cannot_be_reached() {
+        let (state, _, dir) = setup_test_peer("alice-alone").await;
+        let bob_peer = IdentityKeypair::generate(&mut rand::rngs::OsRng)
+            .peer_id()
+            .to_string();
+
+        let (a_old, b_old) = tokio::io::duplex(32 * 1024);
+        attach(&state, &bob_peer, a_old, MuxRole::Client).await;
+        let message = send(&state, &bob_peer, "anyone there?").await;
+        wait_for_status(&state, &bob_peer, &message.id, "sent").await;
+        drop(b_old);
+
+        // Failed is the status that offers Retry.
+        wait_for_status(&state, &bob_peer, &message.id, "failed").await;
+        let inner = state.inner.lock().await;
+        assert!(inner.active_flushers.is_empty());
+        assert!(inner.unconfirmed.is_empty());
+        drop(inner);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_message_is_not_sent_again_for_ever() {
+        let (state, _, dir) = setup_test_peer("alice-limit").await;
+        let bob_peer = IdentityKeypair::generate(&mut rand::rngs::OsRng)
+            .peer_id()
+            .to_string();
+
+        // Every tunnel takes the message and then dies.
+        let (mut ours, mut theirs) = tokio::io::duplex(32 * 1024);
+        attach(&state, &bob_peer, ours, MuxRole::Client).await;
+        let message = send(&state, &bob_peer, "hello?").await;
+        for resends in 0..=MAX_RESENDS {
+            let mut written = false;
+            for _ in 0..300 {
+                written = state
+                    .inner
+                    .lock()
+                    .await
+                    .unconfirmed
+                    .get(&bob_peer)
+                    .is_some_and(|list| list[0].written && list[0].item.resends == resends);
+                if written {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(written, "resend {resends} did not happen");
+            let dead = theirs;
+            (ours, theirs) = tokio::io::duplex(32 * 1024);
+            attach(&state, &bob_peer, ours, MuxRole::Client).await;
+            drop(dead);
+        }
+        wait_for_status(&state, &bob_peer, &message.id, "failed").await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn only_the_last_state_of_a_reaction_is_sent_again() {
+        let (state, _, dir) = setup_test_peer("alice-react").await;
+        let react = |id: &str, emoji: &str, remove: bool| QueuedControlItem {
+            wire: WireMessage {
+                kind: "react".to_string(),
+                id: id.to_string(),
+                text: String::new(),
+                sent_at_ms: 0,
+                reply_to: None,
+                target_id: "message".to_string(),
+                emoji: emoji.to_string(),
+                remove,
+            },
+            track_status: false,
+            resends: 0,
+        };
+        let mut inner = state.inner.lock().await;
+        inner.track_unconfirmed("bob", 1, &react("a", "🔥", false));
+        inner.track_unconfirmed("bob", 1, &react("b", "👍", false));
+        inner.track_unconfirmed("bob", 1, &react("c", "🔥", true));
+        for entry in inner.unconfirmed.get_mut("bob").unwrap() {
+            entry.written = true;
+        }
+        let lost = inner.take_lost("bob", 1);
+        let ids: Vec<&str> = lost.iter().map(|item| item.wire.id.as_str()).collect();
+        assert_eq!(ids, ["b", "c"]);
+        drop(inner);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn closing_a_late_session_does_not_block_the_messenger() {
+        let (state, _, dir) = setup_test_peer("late").await;
+        // The user disconnected while this dial was still running.
+        state.inner.lock().await.generation = 2;
+        let late = Arc::clone(&state);
+        let attaching = tokio::spawn(async move {
+            attach_mux_transport(
+                EventSink::none(),
+                late,
+                "ab".repeat(32),
+                SilentTunnel,
+                None,
+                MuxRole::Client,
+                1,
+            )
+            .await
+            .is_err()
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::timeout(Duration::from_secs(1), state.session())
+            .await
+            .expect("the messenger is blocked");
+        assert!(attaching.await.unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn disconnect_closes_silent_sessions_together() {
+        let (state, _, dir) = setup_test_peer("silent").await;
+        for peer in ["aa", "bb", "cc"] {
+            attach(&state, &peer.repeat(32), SilentTunnel, MuxRole::Client).await;
+        }
+        let start = Instant::now();
+        disconnect(None, state).await.unwrap();
+        // One takes up to 10 seconds to give up on.
+        assert!(start.elapsed() < Duration::from_secs(15));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
