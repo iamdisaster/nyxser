@@ -167,14 +167,13 @@
           <span>Nyxser</span>
         </div>
         <div class="studio-steps">
-          <span class="s-step current"><em>01</em> Local Vault</span>
+          <span class="s-step current"><em>1</em> Master key</span>
           <span class="s-sep"></span>
-          <span class="s-step"><em>02</em> Topology</span>
+          <span class="s-step"><em>2</em> Topology</span>
           <span class="s-sep"></span>
-          <span class="s-step"><em>03</em> Identity</span>
+          <span class="s-step"><em>3</em> Identity</span>
         </div>
         <div class="studio-top-right">
-          <span class="subtle-tag">NYX1 · ChaCha20-Poly1305</span>
         </div>
       </header>
 
@@ -183,8 +182,8 @@
           <div class="vault-emblem">
             <svg><use href="#i-lock"/></svg>
           </div>
-          <h1>Encrypt local storage</h1>
-          <p class="studio-sub">Protect contacts, messages, topologies, and persistent identities at rest on this computer with a scrypt-derived master key.</p>
+          <h1>Choose a master key</h1>
+          <p class="studio-sub">It locks your contacts, messages and identities on this device. Keep it safe: if you forget it, nobody can open them again.</p>
 
           <form id="form-vault-setup" class="stack-form">
             <div class="field">
@@ -205,13 +204,13 @@
                 </button>
               </div>
             </div>
-            <p id="vault-setup-hint" class="field-hint">Nyxser never stores your master key on disk.</p>
+            <p id="vault-setup-hint" class="field-hint">Nyxser never saves your master key.</p>
             <div class="vault-actions">
               <button id="vault-enable" type="submit" class="cta-btn full">
-                <span>Enable Master Key</span>
+                <span>Use this master key</span>
                 <svg><use href="#i-arrow-right"/></svg>
               </button>
-              <button id="vault-skip" type="button" class="text-btn">Continue without local encryption</button>
+              <button id="vault-skip" type="button" class="text-btn">Continue without a master key</button>
             </div>
           </form>
         </div>
@@ -229,14 +228,13 @@
           <span>Nyxser</span>
         </div>
         <div class="studio-steps">
-          <span class="s-step current"><em>01</em> Unlock</span>
+          <span class="s-step current"><em>1</em> Unlock</span>
           <span class="s-sep"></span>
-          <span class="s-step"><em>02</em> Topology</span>
+          <span class="s-step"><em>2</em> Topology</span>
           <span class="s-sep"></span>
-          <span class="s-step"><em>03</em> Identity</span>
+          <span class="s-step"><em>3</em> Identity</span>
         </div>
         <div class="studio-top-right">
-          <span class="subtle-tag">NYX1 Sealed</span>
         </div>
       </header>
 
@@ -245,8 +243,8 @@
           <div class="vault-emblem">
             <svg><use href="#i-lock"/></svg>
           </div>
-          <h1>Vault is locked</h1>
-          <p class="studio-sub">Enter your master key to unseal saved topologies, identities, and conversations.</p>
+          <h1>Nyxser is locked</h1>
+          <p class="studio-sub">Write your master key to open your chats.</p>
           <form id="form-vault-unlock" class="stack-form">
             <div class="field">
               <label for="vault-unlock-key">Master key</label>
@@ -259,7 +257,7 @@
             </div>
             <div class="vault-actions">
               <button id="vault-unlock" type="submit" class="cta-btn full">
-                <span>Unlock Nyxser</span>
+                <span>Unlock</span>
                 <svg><use href="#i-arrow-right"/></svg>
               </button>
             </div>
@@ -281,11 +279,11 @@
         </div>
 
         <div class="studio-steps">
-          <span class="s-step done"><svg><use href="#i-check"/></svg> Vault</span>
+          <span class="s-step done"><svg><use href="#i-check"/></svg> Master key</span>
           <span class="s-sep"></span>
-          <span class="s-step current"><em>01</em> Relay Topology</span>
+          <span class="s-step current"><em>2</em> Topology</span>
           <span class="s-sep"></span>
-          <span class="s-step"><em>02</em> Identity</span>
+          <span class="s-step"><em>3</em> Identity</span>
         </div>
 
         <div class="studio-top-right">
@@ -300,18 +298,18 @@
         <div class="stage-shell">
           <div class="stage-hero">
             <div class="stage-hero-copy">
-              <span class="eyebrow">Step 01 · Split-Path Network</span>
-              <h1>Choose a Relay Topology</h1>
-              <p>Import a signed M-of-N manifest or an unsigned topology snapshot with at least 4 blind relays, so outbound and inbound mixnet paths stay disjoint.</p>
+              <span class="eyebrow">Step 2 of 3</span>
+              <h1>Choose a topology</h1>
+              <p>A topology is a file with the relays that carry your messages. You and your friends must use the same one.</p>
             </div>
             <div class="stage-hero-actions">
               <button id="browse-topology" type="button" class="action-pill primary-pill">
                 <svg><use href="#i-upload"/></svg>
-                <span>Import Manifest</span>
+                <span>Add a file</span>
               </button>
               <button id="toggle-topo-path" type="button" class="action-pill">
                 <svg><use href="#i-folder"/></svg>
-                <span>Paste Path</span>
+                <span>Type its path</span>
               </button>
             </div>
           </div>
@@ -330,24 +328,19 @@
             <div class="hero-empty-diagram" aria-hidden="true">
               <div class="diag-node">You</div>
               <div class="diag-paths">
-                <span>Tx Relays ──▸</span>
-                <span>◂── Rx SURBs</span>
+                <span>──▸ relays ──▸</span>
+                <span>◂── relays ◂──</span>
               </div>
-              <div class="diag-node accent"><svg><use href="#i-mesh"/></svg></div>
-              <div class="diag-paths">
-                <span>──▸ Mixnet</span>
-                <span>◂── Disjoint</span>
-              </div>
-              <div class="diag-node">Peer</div>
+              <div class="diag-node accent">Friend</div>
             </div>
-            <h3>No relay topology imported yet</h3>
-            <p>Import a signed or unsigned <code>topology.json</code> listing at least 4 running blind relays. Both chat participants must use the same file.</p>
+            <h3>Add your first topology</h3>
+            <p>Ask the person you want to talk to for their <code>topology.json</code>, and add it here.</p>
             <div class="hero-empty-btns">
               <button id="empty-browse-topology" type="button" class="cta-btn">
                 <svg><use href="#i-upload"/></svg>
-                <span>Select topology.json</span>
+                <span>Add the file</span>
               </button>
-              <button id="empty-paste-topology" type="button" class="ghost">Paste file path</button>
+              <button id="empty-paste-topology" type="button" class="ghost">Type its path</button>
             </div>
           </div>
 
@@ -360,11 +353,11 @@
         <div class="dock-inner">
           <div class="dock-meta">
             <span class="dock-dot"></span>
-            <span id="topology-dock-summary">Select or import a topology to continue.</span>
+            <span id="topology-dock-summary">Add or choose a topology to continue.</span>
           </div>
           <div class="dock-actions">
             <button id="topology-next" type="button" class="cta-btn" disabled>
-              <span>Continue to Identity</span>
+              <span>Continue</span>
               <svg><use href="#i-arrow-right"/></svg>
             </button>
           </div>
@@ -385,13 +378,13 @@
         </div>
 
         <div class="studio-steps">
-          <span class="s-step done"><svg><use href="#i-check"/></svg> Vault</span>
+          <span class="s-step done"><svg><use href="#i-check"/></svg> Master key</span>
           <span class="s-sep"></span>
           <button id="step-back-topology" type="button" class="s-step done clickable">
-            <svg><use href="#i-check"/></svg> Relay Topology
+            <svg><use href="#i-check"/></svg> Topology
           </button>
           <span class="s-sep"></span>
-          <span class="s-step current"><em>02</em> Identity</span>
+          <span class="s-step current"><em>3</em> Identity</span>
         </div>
 
         <div class="studio-top-right">
@@ -407,20 +400,20 @@
           <div class="stage-hero">
             <div class="stage-hero-copy">
               <div class="eyebrow-row">
-                <span class="eyebrow">Step 02 · Cryptographic Persona</span>
-                <button id="identity-back" type="button" class="topo-context-pill" title="Switch relay topology">
+                <span class="eyebrow">Step 3 of 3</span>
+                <button id="identity-back" type="button" class="topo-context-pill" title="Choose another topology">
                   <svg><use href="#i-mesh"/></svg>
                   <span id="identity-topology">Topology</span>
                   <em>Switch</em>
                 </button>
               </div>
-              <h1>Choose Your Identity</h1>
-              <p>Each identity is an Ed25519 keypair. Share its 64-hex PeerId with contacts — blind relays only ever see epoch-blinded tokens.</p>
+              <h1>Choose your identity</h1>
+              <p>Your identity has an address, the PeerId. Give it to your friends, so that they can write to you.</p>
             </div>
             <div class="stage-hero-actions">
               <button id="toggle-create-identity" type="button" class="action-pill primary-pill">
                 <svg><use href="#i-plus"/></svg>
-                <span>New Identity</span>
+                <span>New identity</span>
               </button>
             </div>
           </div>
@@ -433,14 +426,14 @@
                   <svg><use href="#i-key"/></svg>
                   <div>
                     <strong>Persistent</strong>
-                    <small>Saved on disk · Keeps history</small>
+                    <small>Stays on this device, with its chats</small>
                   </div>
                 </button>
                 <button id="seg-ephemeral" type="button" class="seg-btn" data-mode="ephemeral">
                   <svg><use href="#i-bolt"/></svg>
                   <div>
                     <strong>Ephemeral</strong>
-                    <small>RAM only · Wiped on exit</small>
+                    <small>Gone when you close Nyxser</small>
                   </div>
                 </button>
               </div>
@@ -450,17 +443,17 @@
             </div>
 
             <div class="creator-bar">
-              <input id="identity-label" type="text" placeholder="Display handle (e.g. satoshi)" maxlength="48" autocomplete="off" />
+              <input id="identity-label" type="text" placeholder="Name, for example satoshi" maxlength="48" autocomplete="off" />
               <button id="create-identity-submit" type="submit" class="cta-btn sm-cta">
                 <svg><use href="#i-plus"/></svg>
-                <span id="create-identity-btn-text">Create Persistent Identity</span>
+                <span id="create-identity-btn-text">Create identity</span>
               </button>
             </div>
           </form>
 
           <!-- Empty notice when 0 identities exist -->
           <div id="identity-empty" class="identity-empty-hint hidden">
-            No saved identities yet — create a persistent or RAM-only identity above to begin.
+            You have no identity yet. Press New identity to make one.
           </div>
 
           <!-- Sculpted Persona Cards Grid -->
@@ -473,7 +466,7 @@
           <label class="switch-label" id="remember-wrap">
             <input id="remember-me" type="checkbox" class="switch-input" />
             <span class="switch-track"><span class="switch-thumb"></span></span>
-            <span class="switch-text">Remember identity on this computer</span>
+            <span class="switch-text">Use this identity next time</span>
           </label>
 
           <div class="dock-actions">
@@ -482,7 +475,7 @@
               <span>Topology</span>
             </button>
             <button id="identity-next" type="button" class="cta-btn" disabled>
-              <span id="identity-next-label">Connect to Mixnet</span>
+              <span id="identity-next-label">Connect</span>
               <svg><use href="#i-arrow-right"/></svg>
             </button>
           </div>
@@ -513,8 +506,8 @@
             <div class="orbit-ring inner"></div>
             <div class="orbit-core"><svg><use href="#i-nyxser"/></svg></div>
           </div>
-          <h2>Bootstrapping Mixnet Session</h2>
-          <p id="connect-detail" class="studio-sub">Connecting to the topology relays…</p>
+          <h2>Connecting</h2>
+          <p id="connect-detail" class="studio-sub">Opening your connection to the mixnet…</p>
           <div id="connect-chips" class="connect-chips"></div>
         </div>
       </div>
@@ -531,22 +524,22 @@
         </div>
 
         <button id="tab-chats" type="button" class="rail-btn active" title="Chats" aria-label="Chats">
-          <svg><use href="#i-chat"/></svg>
+          <svg><use href="#i-chat"/></svg><span class="rail-label">Chats</span>
           <span id="rail-unread" class="rail-badge hidden">0</span>
         </button>
 
         <button id="tab-contacts" type="button" class="rail-btn" title="Saved Contacts" aria-label="Contacts">
-          <svg><use href="#i-users"/></svg>
+          <svg><use href="#i-users"/></svg><span class="rail-label">Contacts</span>
         </button>
 
         <button id="rail-new-chat" type="button" class="rail-btn" title="New Chat" aria-label="New Chat">
-          <svg><use href="#i-plus"/></svg>
+          <svg><use href="#i-plus"/></svg><span class="rail-label">New chat</span>
         </button>
 
         <div class="rail-spacer"></div>
 
         <button id="open-settings-chat" type="button" class="rail-btn" title="Settings" aria-label="Settings">
-          <svg><use href="#i-settings"/></svg>
+          <svg><use href="#i-settings"/></svg><span class="rail-label">Settings</span>
         </button>
 
         <button id="disconnect" type="button" class="rail-btn danger-hover" title="Disconnect session" aria-label="Disconnect">
@@ -608,7 +601,7 @@
             </button>
           </div>
           <input id="contact-peer" type="text" class="mono-input" placeholder="Paste a PeerId or a nyxser:// link" spellcheck="false" autocomplete="off" />
-          <div id="peer-valid-hint" class="peer-valid-hint">0 / 64 hex characters</div>
+          <div id="peer-valid-hint" class="peer-valid-hint">0 / 64 characters</div>
           <input id="contact-name" type="text" placeholder="Contact name (optional)" maxlength="64" autocomplete="off" />
           <button id="add-contact" type="submit" class="primary sm-btn">Open conversation</button>
         </form>
@@ -675,7 +668,7 @@
           <svg class="ctx-icon"><use href="#i-paperclip"/></svg>
           <div class="ctx-copy">
             <strong id="pending-file-name">Attachment</strong>
-            <span>Ready to multiplex over dedicated MuxStream (add an optional caption below)</span>
+            <span>Ready to send. You can write a caption below.</span>
           </div>
           <button id="cancel-pending-file" type="button" class="mini-close" aria-label="Remove attachment">
             <svg><use href="#i-close"/></svg>
@@ -691,7 +684,8 @@
               id="draft"
               rows="1"
               maxlength="4000"
-              placeholder="Write an encrypted message… (Enter to send, Shift+Enter for new line, ```code``` supported)"
+              placeholder="Message"
+              title="Enter sends, Shift+Enter starts a new line, ```code``` makes a code block"
               disabled
             ></textarea>
             <span id="draft-counter" class="draft-counter hidden">0 / 4000 B</span>
@@ -799,25 +793,35 @@
     <div id="settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <form id="form-settings" class="sheet">
         <div class="sheet-head">
-          <h2 id="settings-title">Network &amp; Trust Settings</h2>
+          <h2 id="settings-title">Settings</h2>
           <button id="close-settings-x" type="button" class="mini-close" aria-label="Close">
             <svg><use href="#i-close"/></svg>
+          </button>
+        </div>
+
+        <div id="settings-session" class="settings-session hidden">
+          <div>
+            <small>Connected as</small>
+            <strong id="settings-session-name"></strong>
+          </div>
+          <button id="settings-disconnect" type="button" class="ghost sm danger-text">
+            <svg><use href="#i-logout"/></svg> Disconnect
           </button>
         </div>
 
         <label class="sheet-field">
           <span>Nym mixnet mode</span>
           <select id="setting-mode">
-            <option value="nym-default">nym-default (Production · Full Poisson cover traffic)</option>
-            <option value="nym-development">nym-development (Local testing · Reduced burst delay)</option>
+            <option value="nym-default">nym-default (full cover traffic)</option>
+            <option value="nym-development">nym-development (only for tests)</option>
           </select>
         </label>
 
         <label class="sheet-field">
           <span>Default traffic shaping &amp; recovery</span>
           <select id="setting-traffic-mode">
-            <option value="interactive">Interactive (ElasticBulk + Hedged sparse tail racing)</option>
-            <option value="constant-rate">Constant-Rate Cover Traffic (250 ms cadence + XOR-6 Cover FEC)</option>
+            <option value="interactive">Interactive (faster)</option>
+            <option value="constant-rate">Constant rate (steady cover traffic)</option>
           </select>
         </label>
 

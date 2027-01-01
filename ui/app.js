@@ -198,6 +198,9 @@ function formatListTime(ms) {
   const date = new Date(ms);
   const now = new Date();
   if (date.toDateString() === now.toDateString()) return formatClock(ms);
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
   return date.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
@@ -418,19 +421,19 @@ function renderTopologies() {
       verifiedBadge.textContent = "Unsigned";
     } else {
       verifiedBadge.className = "t-badge emerald";
-      verifiedBadge.textContent = "✓ Quorum Verified";
+      verifiedBadge.textContent = "✓ Signed";
     }
     badges.appendChild(verifiedBadge);
 
     const relaysBadge = document.createElement("span");
     relaysBadge.className = "t-badge blue";
-    relaysBadge.textContent = `${topology.relays} Blind Relays`;
+    relaysBadge.textContent = `${topology.relays} relays`;
     badges.appendChild(relaysBadge);
 
     if (topology.epoch_id) {
       const epochBadge = document.createElement("span");
       epochBadge.className = "t-badge";
-      epochBadge.textContent = `Epoch #${topology.epoch_id}`;
+      epochBadge.textContent = `Epoch ${topology.epoch_id}`;
       badges.appendChild(epochBadge);
     }
 
@@ -451,7 +454,7 @@ function renderTopologies() {
       const fpText = document.createElement("div");
       fpText.className = "topo-fp-text";
       const fpLabel = document.createElement("span");
-      fpLabel.textContent = topology.signed === false ? "BLAKE3 snapshot  " : "BLAKE3  ";
+      fpLabel.textContent = "Fingerprint  ";
       const fpHex = document.createElement("strong");
       fpHex.textContent = groupedHexPreview(topology.fingerprint, 3, 2);
       fpText.append(fpLabel, fpHex);
@@ -480,9 +483,9 @@ function renderTopologies() {
     foot.className = "topo-card-foot";
     const footNote = document.createElement("span");
     const importedWhen = topology.imported_at_ms
-      ? ` · Imported ${formatListTime(topology.imported_at_ms)}`
+      ? `Added ${formatListTime(topology.imported_at_ms)}`
       : "";
-    footNote.textContent = `Disjoint Tx ∩ Rx = ∅${importedWhen}`;
+    footNote.textContent = importedWhen;
 
     const inlineActions = document.createElement("div");
     inlineActions.className = "card-inline-actions";
@@ -519,9 +522,9 @@ function renderTopologies() {
 
   const chosen = topologies.find((t) => t.id === state.selectedTopologyId);
   if (chosen) {
-    summary.textContent = `${chosen.name} · ${chosen.relays} blind relays ready (double-click card or press Continue)`;
+    summary.textContent = `${chosen.name} · ${chosen.relays} relays`;
   } else {
-    summary.textContent = "Import a signed or unsigned topology (≥ 4 relays) to continue.";
+    summary.textContent = "Add a topology with at least 4 relays to continue.";
   }
   document.getElementById("topology-next").disabled = !chosen;
 }
@@ -545,11 +548,11 @@ function setCreatorMode(mode) {
   const input = document.getElementById("identity-label");
   const btnText = document.getElementById("create-identity-btn-text");
   if (mode === "persistent") {
-    input.placeholder = "Display handle (e.g. satoshi)";
-    btnText.textContent = "Create Persistent";
+    input.placeholder = "Name, for example satoshi";
+    btnText.textContent = "Create identity";
   } else {
-    input.placeholder = "Optional handle (defaults to ephemeral)";
-    btnText.textContent = "Create Ephemeral";
+    input.placeholder = "Name (optional)";
+    btnText.textContent = "Create identity";
   }
 }
 
@@ -608,14 +611,14 @@ function renderIdentities() {
     strong.textContent = identity.label;
     const pill = document.createElement("span");
     pill.className = `mini-pill ${identity.persistent ? "persistent" : "ephemeral"}`;
-    pill.textContent = identity.persistent ? "Persistent" : "Ephemeral · RAM";
+    pill.textContent = identity.persistent ? "Persistent" : "Ephemeral";
     nameRow.append(strong, pill);
 
     const role = document.createElement("div");
     role.className = "persona-role";
     role.textContent = identity.persistent
-      ? "Stored locally · Contacts & history preserved"
-      : "RAM-only session · Wiped when Nyxser closes";
+      ? "Stays on this device, with its chats"
+      : "Gone when you close Nyxser";
 
     title.append(nameRow, role);
 
@@ -631,7 +634,8 @@ function renderIdentities() {
 
     const hexEl = document.createElement("span");
     hexEl.className = "persona-id-hex";
-    hexEl.textContent = groupedHexPreview(identity.peer_id, 3, 2);
+    hexEl.classList.add("peer-fit");
+    fitPeer(hexEl, identity.peer_id);
     hexEl.title = identity.peer_id;
 
     const copyBtn = document.createElement("button");
@@ -699,7 +703,7 @@ function renderIdentities() {
   nextBtn.disabled = !state.selectedIdentity;
   nextLabel.textContent = state.selectedIdentity
     ? `Connect as ${state.selectedIdentity.label}`
-    : "Connect to Mixnet";
+    : "Connect";
 }
 
 /* ========================================================================= */
@@ -773,6 +777,7 @@ function renderContacts() {
     button.type = "button";
     button.className = "contact";
     if (conversation.peer_id === state.activePeer) button.classList.add("selected");
+    if (conversation.unread) button.classList.add("unread");
 
     const avatarWrap = document.createElement("div");
     avatarWrap.className = "avatar-wrap";
@@ -805,6 +810,7 @@ function renderContacts() {
 
     const previewEl = document.createElement("div");
     previewEl.className = "preview";
+    previewEl.classList.toggle("failed", conversation.outbound && conversation.status === "failed");
     previewEl.textContent = conversation.preview
       ? `${statusPrefix(conversation)}${conversation.preview}`
       : "No messages yet";
@@ -895,7 +901,7 @@ function statusBadgeNode(status) {
     span.appendChild(svgIcon("i-alert"));
     const label = document.createElement("span");
     label.className = "status-label";
-    label.textContent = "Failed";
+    label.textContent = "Not delivered";
     span.appendChild(label);
     span.title = "Delivery failed";
   } else {
@@ -921,7 +927,7 @@ function appendInlineCode(parent, segment) {
 
 function renderFormattedText(container, rawText) {
   if (!rawText) return;
-  const fenceRegex = /```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g;
+  const fenceRegex = /```(?:([a-zA-Z0-9_+-]*)\n)?([\s\S]*?)```/g;
   let lastIndex = 0;
   let match = fenceRegex.exec(rawText);
 
@@ -1032,6 +1038,7 @@ function renderFileCard(message, parent) {
   card.className = "file-card";
 
   const isImg = /^image\/(png|jpeg|webp|gif)$/.test(att.mime_type);
+  const settled = message.status !== "sending" && message.status !== "receiving";
   if (isImg && att.stored_rel_path) {
     const img = document.createElement("img");
     img.className = "file-img-preview hidden";
@@ -1041,10 +1048,12 @@ function renderFileCard(message, parent) {
     const showPreview = (uri) => {
       img.src = uri;
       img.classList.remove("hidden");
+      // The picture speaks for itself: only the Save button stays, on top of it.
+      if (settled) card.classList.add("picture-shown");
       img.addEventListener("click", () => openLightbox(message, uri));
       img.addEventListener("load", () => {
         const box = document.getElementById("messages");
-        if (isNearBottom(box) || box.scrollHeight - box.scrollTop - box.clientHeight < 180) {
+        if (atLatestMessage || isNearBottom(box)) {
           scrollToBottom();
         } else {
           syncJumpLatest();
@@ -1080,8 +1089,11 @@ function renderFileCard(message, parent) {
   const strong = document.createElement("strong");
   strong.textContent = att.file_name;
   const small = document.createElement("small");
-  const shortHash = att.blake3_hex ? ` · blake3:${att.blake3_hex.slice(0, 10)}…` : "";
-  small.textContent = `${formatBytes(att.size_bytes)}${shortHash}`;
+  const extension = att.file_name.includes(".") ? att.file_name.split(".").pop() : "";
+  small.textContent = extension && extension.length <= 5
+    ? `${formatBytes(att.size_bytes)} · ${extension.toUpperCase()}`
+    : formatBytes(att.size_bytes);
+  if (att.blake3_hex) card.title = `${att.file_name}\nBLAKE3 ${att.blake3_hex}`;
   metaCol.append(strong, small);
 
   infoRow.append(iconBox, metaCol);
@@ -1178,12 +1190,12 @@ function renderEmptyStage(box, hasPeer) {
   mark.appendChild(svgIcon(hasPeer ? "i-shield" : "i-nyxser"));
 
   const h3 = document.createElement("h3");
-  h3.textContent = hasPeer ? "End-to-end blind session ready" : "Private mixnet messaging";
+  h3.textContent = hasPeer ? "No messages yet" : "Your messages";
 
   const p = document.createElement("p");
   p.textContent = hasPeer
-    ? "Send a message or attach a file. Nyxser multiplexes chat and BLAKE3-verified files over disjoint Tx ≠ Rx blind relays."
-    : "Select a conversation on the left, share your PeerId, or open a new chat.";
+    ? "Write the first message. The connection through the mixnet opens when you send it, so it can take a few seconds."
+    : "Choose a chat, or start a new one with somebody's PeerId.";
 
   wrap.append(mark, h3, p);
 
@@ -1230,7 +1242,7 @@ function renderMessages(forceScroll = false) {
 
   const notice = document.createElement("div");
   notice.className = "e2ee-notice";
-  notice.append(svgIcon("i-shield"), "End-to-end encrypted");
+  notice.append(svgIcon("i-shield"), "Only you and this contact can read these messages");
   inner.appendChild(notice);
 
   if (!messages.length) {
@@ -1281,6 +1293,10 @@ function renderMessages(forceScroll = false) {
       state.openReactionPickerId === message.id ? "picker-open" : "",
       follow ? "follow" : "start",
       continues ? "" : "end",
+      message.text && !hasReactions && !message.text.includes("```") ? "inline-meta" : "",
+      message.kind === "file" && /^image\/(png|jpeg|webp|gif)$/.test(message.attachment?.mime_type || "")
+        ? "picture"
+        : "",
     ]
       .filter(Boolean)
       .join(" ");
@@ -1470,7 +1486,7 @@ function renderChatHeader() {
   if (conversation) {
     const live = Boolean(conversation.active_tunnel);
     tunnelPill.classList.toggle("live", live);
-    tunnelPill.textContent = live ? "● Live E2EE Stream" : "Standby · Dials on send";
+    tunnelPill.textContent = live ? "Connected" : "Connects when you send";
   }
 
   avatar.classList.toggle("hidden", !conversation);
@@ -1478,7 +1494,11 @@ function renderChatHeader() {
     paintAvatar(avatar, displayName(conversation.name, conversation.peer_id), conversation.peer_id);
   }
 
-  document.getElementById("draft").disabled = !ready;
+  const draft = document.getElementById("draft");
+  draft.disabled = !ready;
+  draft.placeholder = conversation
+    ? `Message ${displayName(conversation.name, conversation.peer_id)}`
+    : "Message";
   document.getElementById("attach-file").disabled = !ready;
   updateComposerCounter();
   document.getElementById("toggle-details").classList.toggle("hidden", !ready);
@@ -1638,8 +1658,9 @@ async function openConversation(peerId) {
   state.messages = sortedMessages(await call("conversation_messages", { peerId }));
   await call("mark_messenger_read", { peerId });
   await refreshLists();
-  renderMessages(true);
   syncPhoneLayout();
+  renderMessages(true);
+  updateComposerCounter();
   if (!isPhoneLayout()) {
     document.getElementById("draft").focus();
   }
@@ -1679,7 +1700,7 @@ function startConnectProgress(identity) {
   for (const label of [
     identity.label,
     settings?.nym_mode || "nym-default",
-    topo ? `${topo.relays} blind relays` : "relays",
+    topo ? `${topo.relays} relays` : "relays",
     `${settings?.gateways || 1} ${(settings?.gateways || 1) === 1 ? "gateway" : "gateways"}`,
   ]) {
     const chip = document.createElement("span");
@@ -1690,8 +1711,8 @@ function startConnectProgress(identity) {
 
   detailEl.textContent =
     topo?.signed === false
-      ? "Loading unsigned topology & bootstrapping ephemeral Nym gateways…"
-      : "Verifying M-of-N topology & bootstrapping ephemeral Nym gateways…";
+      ? "Opening your connection to the mixnet…"
+      : "Checking the topology and opening your connection to the mixnet…";
   state.connectTimer = setInterval(() => {
     const secs = Math.floor((Date.now() - state.connectStartedAt) / 1000);
     const mm = String(Math.floor(secs / 60)).padStart(2, "0");
@@ -1699,7 +1720,7 @@ function startConnectProgress(identity) {
     elapsedEl.textContent = `${mm}:${ss}`;
     if (secs >= 10) {
       detailEl.textContent =
-        "Registering blinded HRW rendezvous slots (k = 3) & minting initial SURB pools…";
+        "Still connecting. Some gateways need a little longer…";
     }
   }, 500);
 }
@@ -1768,6 +1789,8 @@ function fillSettings(settings) {
 
 function openSettings() {
   if (state.bootstrap?.settings) fillSettings(state.bootstrap.settings);
+  document.getElementById("settings-session").classList.toggle("hidden", !state.session);
+  document.getElementById("settings-session-name").textContent = state.session?.label || "";
   document.getElementById("settings").classList.remove("hidden");
 }
 
@@ -1811,7 +1834,7 @@ function updatePeerHint() {
   if (raw !== input.value.trim()) input.value = raw;
   const hint = document.getElementById("peer-valid-hint");
   if (!raw) {
-    hint.textContent = "0 / 64 hex characters";
+    hint.textContent = "0 / 64 characters";
     hint.className = "peer-valid-hint";
     return;
   }
@@ -1820,14 +1843,14 @@ function updatePeerHint() {
       hint.textContent = "This is your own PeerId";
       hint.className = "peer-valid-hint err";
     } else {
-      hint.textContent = "✓ Valid 64-hex Ed25519 PeerId";
+      hint.textContent = "✓ Valid PeerId";
       hint.className = "peer-valid-hint ok";
     }
   } else if (!/^[0-9a-f]*$/i.test(raw)) {
-    hint.textContent = "PeerId must contain only hexadecimal characters (0-9, a-f)";
+    hint.textContent = "A PeerId has only the characters 0-9 and a-f";
     hint.className = "peer-valid-hint err";
   } else {
-    hint.textContent = `${raw.length} / 64 hex characters`;
+    hint.textContent = `${raw.length} / 64 characters`;
     hint.className = "peer-valid-hint";
   }
 }
@@ -1928,7 +1951,7 @@ function updateVaultSetupHint() {
   const confirm = document.getElementById("vault-setup-confirm").value.trim();
   const hint = document.getElementById("vault-setup-hint");
   if (!key) {
-    hint.textContent = "Nyxser never stores your master key on disk.";
+    hint.textContent = "Nyxser never saves your master key.";
     hint.className = "field-hint";
   } else if (key.length < 8) {
     hint.textContent = `${key.length} / 8 characters minimum`;
@@ -2091,6 +2114,11 @@ document.getElementById("me-avatar").addEventListener("click", () => {
 
 document.getElementById("chat-peer-btn").addEventListener("click", () => {
   if (state.activePeer) copyText(state.activePeer, "Contact PeerId copied.");
+});
+
+document.getElementById("settings-disconnect").addEventListener("click", () => {
+  closeSettings();
+  document.getElementById("disconnect").click();
 });
 
 document.getElementById("disconnect").addEventListener("click", async () => {
