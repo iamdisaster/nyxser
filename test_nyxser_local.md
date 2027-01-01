@@ -53,11 +53,11 @@ In the folder that contains both repositories:
 ./nyxser/src-tauri/target/release/nyxser --datadir /tmp/nyxser-alice
 ```
 
-1. Press **Continue without local encryption**.
-2. Press **Import Manifest** and pick `nym-blind/unsigned_topology.json`. The entry shows **Unsigned** and **4 Blind Relays**.
-3. Press **Continue to Identity**.
-4. Press **New Identity**, leave **Persistent** selected, name it `alice`, and create it.
-5. Press **Connect to Mixnet** and wait until the chat opens. This can take a minute.
+1. Press **Continue without a master key**.
+2. Press **Add a file** and pick `nym-blind/unsigned_topology.json`. The entry shows **Unsigned** and **4 relays**.
+3. Press **Continue**.
+4. Press **New identity**, leave **Persistent** selected, name it `alice`, and create it.
+5. Press **Connect** and wait until the chat opens. This can take a minute.
 6. Copy Alice's `PeerId` from the top of the chat list.
 
 ## 4. Open Bob

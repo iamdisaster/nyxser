@@ -25,8 +25,8 @@ Nyxser asks three things, in this order: how to protect your data, which relays 
 
 | Choice | Result |
 | --- | --- |
-| **Enable Master Key** | Your local data is encrypted. You enter the key every time Nyxser starts |
-| **Continue without local encryption** | Your local data is readable by anyone who can read your files |
+| **Use this master key** | Your local data is encrypted. You enter the key every time Nyxser starts |
+| **Continue without a master key** | Your local data is readable by anyone who can read your files |
 
 - The key needs at least 8 characters.
 - Nyxser does not store it. **If you forget it, your data cannot be recovered.**
@@ -42,15 +42,15 @@ The topology is the list of relays. Everyone who wants to talk together needs th
 
 Get the file from whoever runs the relays.
 
-1. Press **Import Manifest** and pick the file, or press **Paste Path** and type its path.
+1. Press **Add a file** and pick the file, or press **Type its path**.
 2. Select it in the list.
-3. Press **Continue to Identity**.
+3. Press **Continue**.
 
 Each entry shows the number of relays, the epoch, a fingerprint, and one of these marks:
 
 | Mark | Meaning |
 | --- | --- |
-| **✓ Quorum Verified** | The file is signed, and enough signatures are valid |
+| **✓ Signed** | The file is signed, and enough signatures are valid |
 | **Unsigned** | Nobody vouches for the file. Use it only for tests |
 
 Compare the fingerprint with the other person if you want to be sure that you have the same file.
@@ -64,7 +64,7 @@ Two things to know:
 
 > **Experimental.** No operator of a Nym node announces a relay yet, so for now this always uses your file.
 
-**Automatic** is the first entry, and it is selected until you choose or import a file. It needs no file: when you connect, Nyxser looks for the relays that operators of Nym nodes announce. [How it works](https://github.com/iamdisaster/nym-blind/blob/main/crates/nym-blind-sdk/sdk.md#discovery).
+**Automatic** is the first entry, and it is selected until you choose or import a file. It needs no file: when you connect, Nyxser looks for the relays that operators of Nym nodes announce. [How it works](https://github.com/iamdisaster/nym-blind/blob/main/auto-topology.md).
 
 - With fewer than 4 relays, or without an answer, it uses the **newest file** that you imported, and says so. Without a file you come back to this screen.
 - The list stays the same for one epoch, about six and a half days. Nyxser downloads it once, about 3.5 MB, and keeps it. If there were too few relays, it looks again after a day.
@@ -74,7 +74,7 @@ Two things to know:
 
 ### 3. Identity
 
-An identity is a key pair. Its public half is your `PeerId`: 64 hexadecimal characters that other people use to reach you. Press **New Identity** to create one:
+An identity is a key pair. Its public half is your `PeerId`: 64 hexadecimal characters that other people use to reach you. Press **New identity** to create one:
 
 | Kind | Where it lives | Messages and files |
 | --- | --- | --- |
@@ -83,11 +83,11 @@ An identity is a key pair. Its public half is your `PeerId`: 64 hexadecimal char
 
 You can have several persistent identities. Each has its own contacts and conversations.
 
-**Remember identity on this computer** skips this screen from the next start on. You still choose the topology. It works only for persistent identities, and **Forget remembered identity** in the settings undoes it.
+**Use this identity next time** skips this screen from the next start on. You still choose the topology. It works only for persistent identities, and **Forget remembered identity** in the settings undoes it.
 
 ### 4. Connecting
 
-Press **Connect to Mixnet**. Nyxser checks the topology again, connects to Nym and to all relays of the topology, and starts to listen for other people. This can take a minute.
+Press **Connect**. Nyxser checks the topology again, connects to Nym and to all relays of the topology, and starts to listen for other people. This can take a minute.
 
 ### Sharing your PeerId
 
@@ -358,7 +358,7 @@ When a relay gets a new address, the old file no longer matches. Sign a new one,
 | A message stays on **Sent** | The other side has not confirmed it. If the connection turns out to be dead, Nyxser sends it again by itself |
 | Everything is slow | Your upload is probably full. Use 1 gateway, and do not run relays on the same line |
 | `master key required`, `wrong master key` | The data is locked. Enter the key that you chose at the first start |
-| `cannot open the file picker` | Install `zenity` or `kdialog`. For a topology, **Paste Path** works without them |
+| `cannot open the file picker` | Install `zenity` or `kdialog`. For a topology, **Type its path** works without them |
 | `close Nyxser before --destroy` | Another copy is still running. Find it with `pgrep -x nyxser` |
 | `Hop-Scotch live rotation requires ≥ 5 relays` | The topology has only 4, and all are in use |
 | `ephemeral attachment is no longer in RAM` | The file was dropped to make room. Ask for it again |

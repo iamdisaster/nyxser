@@ -74,8 +74,8 @@ You need a topology file from whoever runs the relays. To try everything alone o
 
 1. Start `./src-tauri/target/release/nyxser`.
 2. Choose whether to encrypt your local data with a master key.
-3. Press **Import Manifest**, pick the topology file, and press **Continue to Identity**.
-4. Create an identity and press **Connect to Mixnet**.
+3. Press **Add a file**, pick the topology file, and press **Continue**.
+4. Create an identity and press **Connect**.
 5. Send your `PeerId` to the other person, as text, as a link or as a QR code. They do the same, with the **same topology file**.
 6. Press **New chat**, paste their `PeerId` or link, press **Open conversation**, and write.
 
@@ -88,7 +88,7 @@ The topology is a JSON file that lists the relays. Nyxser has no central directo
 There are two ways to get it:
 
 - **A file** from whoever runs the relays. Everybody imports the same one.
-- **Automatic**, without a file. Nyxser looks for relays that operators of Nym nodes announce, and everybody gets the same list. [How it works](https://github.com/iamdisaster/nym-blind/blob/main/crates/nym-blind-sdk/sdk.md#discovery). This is experimental: no operator announces a relay yet, so for now Nyxser falls back to the newest file that you imported.
+- **Automatic**, without a file. Nyxser looks for relays that operators of Nym nodes announce, and everybody gets the same list. [How it works](https://github.com/iamdisaster/nym-blind/blob/main/auto-topology.md). This is experimental: no operator announces a relay yet, so for now Nyxser falls back to the newest file that you imported.
 
 Good to know:
 
