@@ -152,7 +152,7 @@ STORAGE_DIR=~/my-relays NYM_MODE=nym-development ./scripts/setup_unsigned_topolo
 
 It must say `The relays are the same as before`.
 
-**2. Connect on both devices.** Open Nyxser, select the entry of your file (**Automatic** is selected at first), and press **Continue**. It connects with the identity from last time, and your chats are still there. If Nyxser was open all the time, press **Disconnect** first.
+**2. Connect on both devices.** Open Nyxser and press **Continue**: your file is already selected. It connects with the identity from last time, and your chats are still there. If Nyxser was open all the time, press **Disconnect** first.
 
 **To stop the relays**, use the `kill` command that the script printed. If you no longer have it, this stops all relays on the computer:
 

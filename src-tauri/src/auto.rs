@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::store::TopologyRecord;
 
+/// Whether "Automatic" can be chosen. It stays off until Nym nodes run blind relays.
+pub const AUTO_ENABLED: bool = false;
+
 /// Id of the choice "Automatic" among the topologies.
 pub const AUTO_ID: &str = "auto";
 const AUTO_NAME: &str = "Automatic";

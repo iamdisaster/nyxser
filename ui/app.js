@@ -384,14 +384,16 @@ function renderTopologies() {
   list.replaceChildren();
 
   if (!topologies.some((item) => item.id === state.selectedTopologyId)) {
-    state.selectedTopologyId = topologies[0]?.id || null;
+    state.selectedTopologyId = state.bootstrap?.suggested_topology || null;
   }
 
   for (const topology of topologies) {
     const automatic = topology.id === AUTO_TOPOLOGY;
+    const disabled = automatic && !state.bootstrap.auto_enabled;
     const selected = topology.id === state.selectedTopologyId;
     const card = document.createElement("div");
-    card.className = `topo-card${selected ? " selected" : ""}`;
+    card.className = `topo-card${selected ? " selected" : ""}${disabled ? " disabled" : ""}`;
+    if (disabled) card.setAttribute("aria-disabled", "true");
 
     // Top row: mesh glyph + name/badges + selection check ring
     const top = document.createElement("div");
@@ -412,7 +414,10 @@ function renderTopologies() {
     badges.className = "topo-badges";
 
     const verifiedBadge = document.createElement("span");
-    if (automatic) {
+    if (disabled) {
+      verifiedBadge.className = "t-badge";
+      verifiedBadge.textContent = "Coming later";
+    } else if (automatic) {
       verifiedBadge.className = "t-badge emerald";
       verifiedBadge.textContent = "No file needed";
     } else if (topology.signed === false) {
@@ -442,7 +447,8 @@ function renderTopologies() {
     ring.className = "select-ring";
     ring.appendChild(svgIcon("i-check"));
 
-    top.append(glyph, headInfo, ring);
+    top.append(glyph, headInfo);
+    if (!disabled) top.append(ring);
     card.appendChild(top);
 
     // Middle row: BLAKE3 canonical fingerprint bar
@@ -480,8 +486,9 @@ function renderTopologies() {
     if (automatic) {
       const about = document.createElement("p");
       about.className = "topo-about";
-      about.textContent =
-        "Nyxser finds the relays on the Nym network. If there are not enough, it uses the newest file you added.";
+      about.textContent = disabled
+        ? "Will find the relays by itself, without a file. It needs Nym nodes that run them, and there are not enough yet."
+        : "Nyxser finds the relays on the Nym network. If there are not enough, it uses the newest file you added.";
       card.appendChild(about);
     }
 
@@ -505,7 +512,7 @@ function renderTopologies() {
       e.stopPropagation();
       state.bootstrap = await call("delete_topology_file", { id: topology.id });
       if (state.selectedTopologyId === topology.id) {
-        state.selectedTopologyId = state.bootstrap.topologies?.[0]?.id || null;
+        state.selectedTopologyId = state.bootstrap.suggested_topology || null;
       }
       renderTopologies();
       toast("Removed imported topology.", "info");
@@ -516,8 +523,10 @@ function renderTopologies() {
     } else {
       foot.append(footNote, inlineActions);
     }
-    if (!automatic || importedWhen) card.appendChild(foot);
+    if (!automatic || (importedWhen && !disabled)) card.appendChild(foot);
 
+    list.appendChild(card);
+    if (disabled) continue;
     card.addEventListener("click", () => {
       state.selectedTopologyId = topology.id;
       renderTopologies();
@@ -527,8 +536,6 @@ function renderTopologies() {
       state.bootstrap = await call("choose_topology_file", { id: topology.id });
       await afterTopologyChosen();
     });
-
-    list.appendChild(card);
   }
 
   const chosen = topologies.find((t) => t.id === state.selectedTopologyId);
@@ -537,7 +544,9 @@ function renderTopologies() {
       ? `${chosen.name} · ${chosen.relays} relays`
       : `${chosen.name} · finds the relays when you connect`;
   } else {
-    summary.textContent = "Choose a topology to continue.";
+    summary.textContent = topologies.some((t) => t.id !== AUTO_TOPOLOGY)
+      ? "Choose a topology to continue."
+      : "Add a file to continue.";
   }
   document.getElementById("topology-next").disabled = !chosen;
 }

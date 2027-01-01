@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::auto::FoundRelays;
+use crate::auto::{FoundRelays, AUTO_ENABLED, AUTO_ID};
 use crate::vault::{self, VaultStatus};
 
 pub const MAX_FUTURE_SKEW_MS: u64 = 60_000;
@@ -394,6 +394,27 @@ impl Store {
             .into_iter()
             .find(|item| item.id == id)
             .ok_or_else(|| "topology is not imported".to_string())
+    }
+
+    /// The choice to start with: the one used last, or else the newest file.
+    pub fn suggested_topology(&self) -> Result<Option<String>, String> {
+        let files = self.topologies()?;
+        let last: Option<String> = self.read_protected_json(&self.last_topology_path(), None)?;
+        let usable = |id: &String| {
+            (id == AUTO_ID && AUTO_ENABLED) || files.iter().any(|file| file.id == *id)
+        };
+        Ok(last
+            .filter(usable)
+            .or_else(|| AUTO_ENABLED.then(|| AUTO_ID.to_string()))
+            .or_else(|| files.last().map(|file| file.id.clone())))
+    }
+
+    pub fn save_last_topology(&self, id: &str) -> Result<(), String> {
+        self.write_protected_json(&self.last_topology_path(), &Some(id))
+    }
+
+    fn last_topology_path(&self) -> PathBuf {
+        self.root.join("topologies").join("last.json")
     }
 
     pub fn delete_topology(&self, id: &str) -> Result<(), String> {
@@ -1149,7 +1170,7 @@ pub fn destroy_messenger_data(root: &Path) -> Result<DestroyReport, String> {
         topologies: count_files(
             &root.join("topologies"),
             "json",
-            &["index.json", "found.json"],
+            &["index.json", "found.json", "last.json"],
         )?,
         identities: count_files(&root.join("identities"), "json", &[])?,
         contacts: count_files(&root.join("contacts"), "json", &[])?,
@@ -1429,6 +1450,7 @@ mod tests {
         std::fs::write(root.join("topologies").join("one.json"), "{}").unwrap();
         std::fs::write(root.join("topologies").join("index.json"), "[]").unwrap();
         std::fs::write(root.join("topologies").join("found.json"), "{}").unwrap();
+        std::fs::write(root.join("topologies").join("last.json"), "null").unwrap();
         std::fs::write(root.join("identities").join("peer.key.json"), "{}").unwrap();
         std::fs::write(root.join("contacts").join("peer.json"), "[]").unwrap();
         std::fs::create_dir_all(root.join("messages").join("local")).unwrap();
@@ -1895,6 +1917,33 @@ mod tests {
             .unwrap();
         assert!(!loaded.signed);
         assert_eq!(loaded.topology.len(), 4);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_topology_used_last_is_suggested_at_the_next_start() {
+        let (root, store) = temp_store("nyxser-last-topology");
+        let path = root.join("unsigned_topology.json");
+        std::fs::write(&path, unsigned_json(4)).unwrap();
+        let import = || {
+            store
+                .import_topology(path.to_str().unwrap(), &super::Settings::default())
+                .unwrap()
+                .id
+        };
+        assert_eq!(store.suggested_topology().unwrap(), None);
+        let (first, second, third) = (import(), import(), import());
+        // Nothing was used yet, as after an update from a version that did not remember it.
+        assert_eq!(store.suggested_topology().unwrap(), Some(third.clone()));
+
+        store.save_last_topology(&first).unwrap();
+        let store = super::Store::open(root.clone()).unwrap();
+        assert_eq!(store.suggested_topology().unwrap(), Some(first.clone()));
+
+        store.delete_topology(&first).unwrap();
+        assert_eq!(store.suggested_topology().unwrap(), Some(third.clone()));
+        store.delete_topology(&third).unwrap();
+        assert_eq!(store.suggested_topology().unwrap(), Some(second));
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -19,7 +19,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use uuid::Uuid;
 
-use crate::auto::{self, AUTO_ID};
+use crate::auto::{self, AUTO_ENABLED, AUTO_ID};
 use crate::store::{
     clamp_remote_sent_at_ms, infer_mime_type, is_previewable_image_mime, load_topology_json, now_ms,
     parse_authorities, sanitize_file_name, sort_messages, toggle_reaction_map, unread_count,
@@ -81,6 +81,9 @@ pub struct BootstrapView {
     pub identities: Vec<IdentityRecord>,
     pub remember_peer_id: Option<String>,
     pub selected_topology: Option<TopologyRecord>,
+    /// Id of the topology to start with.
+    pub suggested_topology: Option<String>,
+    pub auto_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -401,8 +404,9 @@ impl ChatState {
         Ok(BootstrapView {
             settings: inner.settings.clone(),
             topologies: {
-                let mut all = vec![inner.store.found_relays()?.record()];
-                all.extend(inner.store.topologies()?);
+                let mut all = inner.store.topologies()?;
+                let position = if AUTO_ENABLED { 0 } else { all.len() };
+                all.insert(position, inner.store.found_relays()?.record());
                 all
             },
             identities: inner.store.identities()?,
@@ -412,6 +416,8 @@ impl ChatState {
                 None
             },
             selected_topology: inner.topology.clone(),
+            suggested_topology: inner.store.suggested_topology()?,
+            auto_enabled: AUTO_ENABLED,
         })
     }
 
@@ -484,11 +490,14 @@ pub async fn choose_topology(state: &ChatState, id: String) -> Result<BootstrapV
     if inner.node.is_some() {
         return Err("disconnect before changing topology".to_string());
     }
-    let topology = if id == AUTO_ID {
+    let topology = if id != AUTO_ID {
+        inner.store.topology(&id)?
+    } else if AUTO_ENABLED {
         inner.store.found_relays()?.record()
     } else {
-        inner.store.topology(&id)?
+        return Err("Automatic is not available yet. Add a topology file.".to_string());
     };
+    inner.store.save_last_topology(&id)?;
     inner.topology = Some(topology);
     inner.detail = "Select an identity.".to_string();
     drop(inner);
@@ -3425,6 +3434,18 @@ mod tests {
             inner.shutdown_tx = Some(shutdown_tx);
         }
         (state, id.peer_id, root)
+    }
+
+    #[tokio::test]
+    async fn automatic_is_listed_but_cannot_be_chosen_while_it_is_off() {
+        let (state, _, root) = setup_test_peer("auto-off").await;
+        let start = state.bootstrap().await.unwrap();
+        assert!(start.topologies.iter().any(|t| t.id == AUTO_ID));
+        assert_eq!(start.auto_enabled, AUTO_ENABLED);
+        assert_eq!(start.suggested_topology.is_some(), AUTO_ENABLED);
+        let chosen = choose_topology(&state, AUTO_ID.to_string()).await;
+        assert_eq!(chosen.is_ok(), AUTO_ENABLED);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     async fn attach(

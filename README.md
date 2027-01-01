@@ -85,10 +85,9 @@ A message that shows **Delivered** has arrived.
 
 The topology is a JSON file that lists the relays. Nyxser has no central directory, so two people can find each other only if both use the same one: the same relays, the same `epoch_id` and the same `epoch_seed`.
 
-There are two ways to get it:
+You get the file from whoever runs the relays, and everybody imports the same one. Nyxser remembers which one you used last.
 
-- **A file** from whoever runs the relays. Everybody imports the same one.
-- **Automatic**, without a file. Nyxser looks for relays that operators of Nym nodes announce, and everybody gets the same list. [How it works](https://github.com/iamdisaster/nym-blind/blob/main/auto-topology.md). This is experimental: no operator announces a relay yet, so for now Nyxser falls back to the newest file that you imported.
+Later, **Automatic** will find the relays without a file. It is already in the list but cannot be chosen yet, because it needs Nym nodes that run blind relays. [How it will work](https://github.com/iamdisaster/nym-blind/blob/main/auto-topology.md).
 
 Good to know:
 
@@ -120,7 +119,6 @@ Not covered:
 - **A `PeerId` is a permanent name.** Whoever knows yours can recognise you under it, and a relay that knows it can tell when you are connected. Use a separate identity for each group if that matters.
 - **Relays run by the same operator can work together** and compare timing. Use relays from different operators.
 - **An unsigned topology is not protected.** Whoever can change the file can choose your relays.
-- **Automatic asks public Nym and Nyx servers, not through the mixnet.** They see your IP address, and a wrong answer from them leads to wrong relays. Choose a file to avoid this.
 - **Without a master key, your local data is readable** by anyone who can read your files. With one, they can still see how many conversations and files there are, how big they are, and when they changed.
 
 No independent security audit is documented in this repository.

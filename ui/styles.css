@@ -646,6 +646,17 @@ svg {
     var(--specular);
 }
 
+.topo-card.disabled {
+  opacity: 0.55;
+  cursor: default;
+  border-style: dashed;
+}
+.topo-card.disabled:hover {
+  transform: none;
+  border-color: var(--line);
+  background: linear-gradient(180deg, rgba(22, 29, 43, 0.88), rgba(15, 20, 31, 0.92));
+}
+
 .topo-card-top {
   display: flex;
   align-items: flex-start;
