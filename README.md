@@ -47,7 +47,7 @@ Version 0.1.0. Before you rely on it, you should know:
 
 To use it:
 
-- a topology file with at least 4 running relays; 6 or more are better. Nyxser can also find relays by itself, but nobody announces any yet. See [The shared topology](#the-shared-topology)
+- a topology file with at least 5 running relays. Nyxser also starts with 4, but then you cannot open a new conversation while one of them is down. Nyxser can also find relays by itself, but nobody announces any yet. See [The shared topology](#the-shared-topology)
 - internet access with enough upload. In the normal mode, Nyxser sends about 1.1 Mbit/s **all the time** while it is connected, even when nobody is chatting. See [Nym modes](https://github.com/iamdisaster/nym-blind/blob/main/nym-development_vs_nym_default.md#what-it-means-for-the-connection)
 - `zenity` or `kdialog` on Linux, for the file dialogs
 

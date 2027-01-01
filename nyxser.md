@@ -335,7 +335,7 @@ Nyxser only reads a topology. The relays and the tools that create the file are 
 
 **For real use**, in short:
 
-1. Find at least 4 relays, better 6 or more, run by **different people on different servers**. A relay sends at least 1.1 Mbit/s all the time.
+1. Find at least 5 relays, run by **different people on different servers**. A relay sends at least 1.1 Mbit/s all the time.
 2. Agree on one epoch id and one random seed.
 3. Start each relay with `--identity persistent`, so that it keeps its address after a restart. See [Running a real relay](https://github.com/iamdisaster/nym-blind/blob/main/crates/relay/relay.md#running-a-real-relay) and [Joining a topology](https://github.com/iamdisaster/nym-blind/blob/main/crates/relay/relay.md#joining-a-topology).
 4. Collect the `Topology` line that each relay prints, and have the authorities sign the topology. See [Signed topology](https://github.com/iamdisaster/nym-blind/blob/main/crates/nym-blind-cli/cli.md#signed-topology).
