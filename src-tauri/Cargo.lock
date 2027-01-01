@@ -1220,7 +1220,7 @@ dependencies = [
 [[package]]
 name = "core-crypto"
 version = "1.0.0"
-source = "git+https://github.com/iamdisaster/nym-blind.git?branch=chain-topology#b2ed2000ca5bca13d9ca9488f2e1ad86b2869195"
+source = "git+https://github.com/iamdisaster/nym-blind.git?branch=chain-topology#2b59ceee1ab7d560b592d9a3b3661f61c25c0f70"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -4577,7 +4577,7 @@ dependencies = [
 [[package]]
 name = "mixnet-adapter"
 version = "1.0.0"
-source = "git+https://github.com/iamdisaster/nym-blind.git?branch=chain-topology#b2ed2000ca5bca13d9ca9488f2e1ad86b2869195"
+source = "git+https://github.com/iamdisaster/nym-blind.git?branch=chain-topology#2b59ceee1ab7d560b592d9a3b3661f61c25c0f70"
 dependencies = [
  "async-trait",
  "core-crypto",
@@ -4909,7 +4909,7 @@ dependencies = [
 [[package]]
 name = "nym-blind-sdk"
 version = "1.0.0"
-source = "git+https://github.com/iamdisaster/nym-blind.git?branch=chain-topology#b2ed2000ca5bca13d9ca9488f2e1ad86b2869195"
+source = "git+https://github.com/iamdisaster/nym-blind.git?branch=chain-topology#2b59ceee1ab7d560b592d9a3b3661f61c25c0f70"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4921,7 +4921,6 @@ dependencies = [
  "mixnet-adapter",
  "rand 0.8.8",
  "relay",
- "reqwest",
  "serde",
  "serde_json",
  "thiserror 2.0.27",
@@ -7610,16 +7609,21 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "relay"
 version = "1.0.0"
-source = "git+https://github.com/iamdisaster/nym-blind.git?branch=chain-topology#b2ed2000ca5bca13d9ca9488f2e1ad86b2869195"
+source = "git+https://github.com/iamdisaster/nym-blind.git?branch=chain-topology#2b59ceee1ab7d560b592d9a3b3661f61c25c0f70"
 dependencies = [
+ "async-trait",
+ "blake3",
+ "bs58",
  "clap",
  "core-crypto",
  "hex",
  "mixnet-adapter",
  "rand 0.8.8",
+ "reqwest",
  "serde",
  "serde_json",
  "subtle",
+ "thiserror 2.0.27",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -9890,7 +9894,7 @@ dependencies = [
 [[package]]
 name = "transport"
 version = "1.0.0"
-source = "git+https://github.com/iamdisaster/nym-blind.git?branch=chain-topology#b2ed2000ca5bca13d9ca9488f2e1ad86b2869195"
+source = "git+https://github.com/iamdisaster/nym-blind.git?branch=chain-topology#2b59ceee1ab7d560b592d9a3b3661f61c25c0f70"
 dependencies = [
  "bytes",
  "core-crypto",
@@ -10863,7 +10867,7 @@ dependencies = [
 [[package]]
 name = "wire"
 version = "1.0.0"
-source = "git+https://github.com/iamdisaster/nym-blind.git?branch=chain-topology#b2ed2000ca5bca13d9ca9488f2e1ad86b2869195"
+source = "git+https://github.com/iamdisaster/nym-blind.git?branch=chain-topology#2b59ceee1ab7d560b592d9a3b3661f61c25c0f70"
 dependencies = [
  "blake3",
  "core-crypto",

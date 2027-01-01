@@ -2570,6 +2570,13 @@ listen("contacts-changed", async () => {
   if (state.session?.connected) await refreshLists();
 });
 
+listen("session", (event) => {
+  const session = event.payload;
+  if (!state.session?.connected || !session?.connected) return;
+  if (session.notice && session.notice !== state.session.notice) toast(session.notice, "info");
+  state.session = session;
+});
+
 listen("tunnel-changed", async () => {
   if (state.session?.connected) await refreshLists();
 });

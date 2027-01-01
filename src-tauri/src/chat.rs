@@ -11,7 +11,7 @@ use nym_blind_sdk::mux::{MuxAcceptor, MuxConfig, MuxRole, MuxSession, MuxStream}
 use nym_blind_sdk::{
     parse_peer_id_hex, BlindListener, BlindNode, BlindStream, BlindStreamHandle, DiscoveryConfig,
     EpochTopology, IdentityKeypair, KeyFile, NymMixnetMode, RecoveryProfile, ReqwestDiscoveryHttp,
-    TrafficProfile,
+    Topologies, TrafficProfile,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
@@ -588,6 +588,8 @@ struct Relays {
     /// Previous epoch, and the Unix time until which it is accepted.
     grace: Option<(EpochTopology, u64)>,
     notice: Option<String>,
+    /// When to look for newer ones. `None` if they come from a file.
+    next_look: Option<Duration>,
 }
 
 const MIN_RELAYS: usize = 4;
@@ -600,49 +602,9 @@ async fn relays_for(
     if choice.id != AUTO_ID {
         return relays_from_file(state, choice, settings, None).await;
     }
-    #[allow(unused_mut)]
-    let mut config = DiscoveryConfig {
-        min_relays: MIN_RELAYS,
-        ..DiscoveryConfig::default()
-    };
-    // For tests with relays of your own: the server to read the Nym nodes from.
-    #[cfg(debug_assertions)]
-    if let Ok(url) = std::env::var("NYXSER_NODE_LIST") {
-        config.node_status_urls = vec![url];
-    }
-    let http = ReqwestDiscoveryHttp::new().map_err(|e| e.to_string())?;
-    let saved = state.inner.lock().await.store.found_relays()?;
-    let reason = match auto::find(&config, &http, saved, now_ms()).await {
-        Ok(answer) => {
-            let found = answer.found;
-            state.inner.lock().await.store.save_found_relays(&found)?;
-            if let Some(primary) = &found.primary {
-                let grace = match (&found.grace, answer.grace_until) {
-                    (Some(previous), Some(until)) => {
-                        Some((load_topology_json(previous, settings)?.topology, until))
-                    }
-                    _ => None,
-                };
-                let loaded = load_topology_json(primary, settings)?;
-                return Ok(Relays {
-                    record: TopologyRecord {
-                        fingerprint: loaded.fingerprint.clone(),
-                        ..found.record()
-                    },
-                    loaded,
-                    grace,
-                    notice: None,
-                });
-            }
-            match found.relays {
-                0 => "The Nym network has no relays for Nyxser yet".to_string(),
-                n => format!("The Nym network has only {n} of the {MIN_RELAYS} relays needed"),
-            }
-        }
-        Err(err) => {
-            tracing::warn!("cannot look for relays: {err}");
-            "The Nym network did not say which relays there are".to_string()
-        }
+    let reason = match look_for_relays(state, settings).await? {
+        (Ok(relays), _) => return Ok(relays),
+        (Err(reason), _) => reason,
     };
     let newest = state.inner.lock().await.store.topologies()?.pop();
     match newest {
@@ -652,6 +614,142 @@ async fn relays_for(
         }
         None => Err(format!("{reason}. Add a topology file to connect.")),
     }
+}
+
+/// Ask the network for the relays of this epoch. Without enough of them, the inner error says
+/// why in words for the user. The time is when to look again.
+async fn look_for_relays(
+    state: &ChatState,
+    settings: &Settings,
+) -> Result<(Result<Relays, String>, Duration), String> {
+    #[allow(unused_mut)]
+    let mut config = DiscoveryConfig {
+        min_relays: MIN_RELAYS,
+        ..DiscoveryConfig::default()
+    };
+    // For tests with relays of your own: the server to read the Nym nodes from, and short epochs.
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(url) = std::env::var("NYXSER_NODE_LIST") {
+            config.node_status_urls = vec![url];
+        }
+        if let Some(blocks) = std::env::var("NYXSER_EPOCH_BLOCKS")
+            .ok()
+            .and_then(|blocks| blocks.parse().ok())
+        {
+            config.epoch_blocks = blocks;
+            config.grace_blocks = blocks / 2;
+        }
+    }
+    let http = ReqwestDiscoveryHttp::new().map_err(|e| e.to_string())?;
+    let saved = state.inner.lock().await.store.found_relays()?;
+    let answer = match auto::find(&config, &http, saved, now_ms()).await {
+        Ok(answer) => answer,
+        Err(err) => {
+            tracing::warn!("cannot look for relays: {err}");
+            let reason = "The Nym network did not say which relays there are".to_string();
+            return Ok((Err(reason), auto::WITHOUT_ANSWER));
+        }
+    };
+    let found = answer.found;
+    state.inner.lock().await.store.save_found_relays(&found)?;
+    let Some(primary) = &found.primary else {
+        let reason = match found.relays {
+            0 => "The Nym network has no relays for Nyxser yet".to_string(),
+            n => format!("The Nym network has only {n} of the {MIN_RELAYS} relays needed"),
+        };
+        return Ok((Err(reason), answer.next_look));
+    };
+    let grace = match (&found.grace, answer.grace_until) {
+        (Some(previous), Some(until)) => {
+            Some((load_topology_json(previous, settings)?.topology, until))
+        }
+        _ => None,
+    };
+    let loaded = load_topology_json(primary, settings)?;
+    let relays = Relays {
+        record: TopologyRecord {
+            fingerprint: loaded.fingerprint.clone(),
+            ..found.record()
+        },
+        loaded,
+        grace,
+        notice: None,
+        next_look: Some(answer.next_look),
+    };
+    Ok((Ok(relays), answer.next_look))
+}
+
+/// Keep an open connection on the relays of the current epoch, until it is closed.
+async fn follow_network(
+    sink: EventSink,
+    state: Arc<ChatState>,
+    settings: Settings,
+    generation: u64,
+    first_look: Duration,
+    mut shutdown_rx: watch::Receiver<bool>,
+) {
+    let mut wait = first_look;
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            _ = shutdown_rx.changed() => return,
+        }
+        let looked = tokio::select! {
+            looked = look_for_relays(&state, &settings) => looked,
+            _ = shutdown_rx.changed() => return,
+        };
+        let relays = match looked {
+            Ok((relays, next_look)) => {
+                wait = next_look;
+                relays
+            }
+            Err(err) => {
+                tracing::warn!("cannot look for relays: {err}");
+                wait = auto::WITHOUT_ANSWER;
+                continue;
+            }
+        };
+        let changed = {
+            let mut inner = state.inner.lock().await;
+            if inner.generation != generation {
+                return;
+            }
+            move_to(&mut inner, relays)
+        };
+        if changed {
+            sink.emit("session", state.session().await);
+        }
+    }
+}
+
+/// Use `relays` from now on, without closing anything. Says whether the user sees a change.
+fn move_to(inner: &mut Inner, relays: Result<Relays, String>) -> bool {
+    let (Some(node), Some((record, notice))) = (inner.node.clone(), inner.in_use.clone()) else {
+        return false;
+    };
+    let relays = match relays {
+        Ok(relays) if relays.record.fingerprint == record.fingerprint => return false,
+        Ok(relays) => relays,
+        Err(reason) => {
+            // The relays still know the previous epoch for some hours.
+            let text = format!("{reason}. This connection may stop working soon.");
+            let new = notice.as_ref() != Some(&text);
+            inner.in_use = Some((record, Some(text)));
+            return new;
+        }
+    };
+    let (previous, until) = relays.grace.unzip();
+    match Topologies::new(relays.loaded.topology, previous, until) {
+        Ok(topologies) => node.set_topologies(topologies),
+        Err(err) => {
+            tracing::warn!("cannot use the relays of the new epoch: {err}");
+            return false;
+        }
+    }
+    tracing::info!("moved to the relays of epoch {}", relays.record.epoch_id);
+    inner.in_use = Some((relays.record, None));
+    true
 }
 
 async fn relays_from_file(
@@ -672,6 +770,7 @@ async fn relays_from_file(
         loaded,
         grace: None,
         notice,
+        next_look: None,
     })
 }
 
@@ -817,6 +916,16 @@ pub async fn connect_identity(
     };
 
     let sink = EventSink::from_app(app);
+    if let Some(first_look) = relays.next_look {
+        tauri::async_runtime::spawn(follow_network(
+            sink.clone(),
+            Arc::clone(&state),
+            settings,
+            generation,
+            first_look,
+            shutdown_rx.clone(),
+        ));
+    }
     let listen_state = Arc::clone(&state);
     let listen_sink = sink.clone();
     let accept_task = tauri::async_runtime::spawn(async move {

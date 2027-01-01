@@ -1,14 +1,16 @@
 //! Relays found on the Nym network, without a topology file.
 //!
 //! Operators announce a relay for a coming epoch, so the list for the current one does not
-//! change any more. It is read once per epoch (a few megabytes) and remembered.
+//! change any more. It is read once per epoch (a few megabytes) and remembered. A connection
+//! that stays open looks again after the change, and moves to the new relays.
 
 use std::time::Duration;
 
 use nym_blind_sdk::{
-    discover_unsigned_topology_report_with, resolve_epochs, unsigned_topology_to_json,
+    discover_unsigned_topology_report_with, next_check, resolve_epochs, unsigned_topology_to_json,
     DiscoveryConfig, DiscoveryHttp, ResolvedEpochPair,
 };
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::store::TopologyRecord;
@@ -23,6 +25,8 @@ const LOOK_AGAIN_MS: u64 = 24 * 60 * 60 * 1000;
 const KEEP_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const EPOCH_TIMEOUT: Duration = Duration::from_secs(25);
 const LIST_TIMEOUT: Duration = Duration::from_secs(90);
+/// An open connection asks again after this time when nobody answered.
+pub const WITHOUT_ANSWER: Duration = Duration::from_secs(300);
 /// A Nyx block takes a little less, so the old epoch is not dropped too early.
 const SECONDS_PER_BLOCK: u64 = 6;
 
@@ -63,6 +67,15 @@ pub struct Answer {
     pub found: FoundRelays,
     /// Unix time until which the previous epoch is also accepted.
     pub grace_until: Option<u64>,
+    /// When an open connection should look again.
+    pub next_look: Duration,
+}
+
+/// The previous epoch still counts for a while, so there is no hurry after a change. Peers
+/// take a small part of that time at random, and do not all ask the servers at once.
+fn next_look(config: &DiscoveryConfig, soonest: Duration) -> Duration {
+    let some_time = Duration::from_secs(config.grace_blocks * SECONDS_PER_BLOCK / 100 + 1);
+    soonest.max(some_time) + some_time.mul_f64(rand::thread_rng().gen())
 }
 
 /// Find the relays of the current epoch. `saved` is the result of the last call.
@@ -79,6 +92,7 @@ pub async fn find(
             Ok(Answer {
                 found: saved,
                 grace_until: None,
+                next_look: next_look(config, WITHOUT_ANSWER),
             })
         }
         Err(err) => Err(err),
@@ -126,7 +140,11 @@ async fn look(
     let passed = epochs.primary.latest_height - epochs.primary.boundary_height;
     let grace_until = (epochs.grace.is_some() && found.grace.is_some())
         .then(|| now_ms / 1000 + config.grace_blocks.saturating_sub(passed) * SECONDS_PER_BLOCK);
-    Ok(Answer { found, grace_until })
+    Ok(Answer {
+        found,
+        grace_until,
+        next_look: next_look(config, next_check(&epochs, &config.epoch_rules())),
+    })
 }
 
 fn still_valid(saved: &FoundRelays, epochs: &ResolvedEpochPair, now_ms: u64) -> bool {
@@ -237,6 +255,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(early.grace_until, Some(2 * 3600 + 6 * SECONDS_PER_BLOCK));
+    }
+
+    #[test]
+    fn peers_look_again_at_different_times_well_within_the_change() {
+        let config = DiscoveryConfig::default();
+        let looks: Vec<u64> = (0..50)
+            .map(|_| next_look(&config, Duration::from_secs(10)).as_secs())
+            .collect();
+        let change = config.grace_blocks * SECONDS_PER_BLOCK;
+        assert!(looks.iter().all(|&s| s >= 600 && s < change / 10));
+        assert!(looks.iter().any(|&s| s != looks[0]));
     }
 
     #[tokio::test]

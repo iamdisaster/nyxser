@@ -68,7 +68,7 @@ Two things to know:
 
 - With fewer than 4 relays, or without an answer, it uses the **newest file** that you imported, and says so. Without a file you come back to this screen.
 - The list stays the same for one epoch, about six and a half days. Nyxser downloads it once, about 3.5 MB, and keeps it. If there were too few relays, it looks again after a day.
-- If Nyxser stays connected into the next epoch, disconnect and connect again to get the new list.
+- If Nyxser stays connected into the next epoch, it gets the new list and moves over by itself. Chats stay open. The previous list remains valid for about a day, so people do not have to change at the same moment.
 - If your group uses a file, **choose that file**. Automatic can find other relays, and then you do not reach each other.
 - The search does not go through the mixnet. Public Nym and Nyx servers see your IP address.
 
@@ -349,6 +349,7 @@ When a relay gets a new address, the old file no longer matches. Sign a new one,
 | --- | --- |
 | `topology must list at least 4 relays` | The file has too few relays. Ask for a complete one |
 | `The Nym network has no relays for Nyxser yet`, or `has only … of the 4 relays needed` | Automatic found too few. Import a topology file |
+| `This connection may stop working soon` | You are connected, but the next epoch has too few relays. Agree on a topology file with your contacts, and connect with it |
 | `The Nym network did not say which relays there are` | The public servers did not answer. Try again later, or import a topology file |
 | `topology verification failed` | A signature is missing or wrong, or the pinned authorities in the settings are not the ones who signed |
 | `topology: …` | The file is not a topology, or it is damaged |
