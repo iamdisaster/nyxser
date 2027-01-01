@@ -2,6 +2,7 @@
 mod android_files;
 #[cfg(target_os = "android")]
 mod android_tls;
+mod auto;
 mod chat;
 mod qr;
 mod store;

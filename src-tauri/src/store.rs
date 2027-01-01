@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::auto::FoundRelays;
 use crate::vault::{self, VaultStatus};
 
 pub const MAX_FUTURE_SKEW_MS: u64 = 60_000;
@@ -373,6 +374,19 @@ impl Store {
         index.push(record.clone());
         self.write_protected_json(&self.root.join("topologies").join("index.json"), &index)?;
         Ok(record)
+    }
+
+    /// What the last look at the Nym network gave.
+    pub fn found_relays(&self) -> Result<FoundRelays, String> {
+        self.read_protected_json(&self.found_relays_path(), FoundRelays::default())
+    }
+
+    pub fn save_found_relays(&self, found: &FoundRelays) -> Result<(), String> {
+        self.write_protected_json(&self.found_relays_path(), found)
+    }
+
+    fn found_relays_path(&self) -> PathBuf {
+        self.root.join("topologies").join("found.json")
     }
 
     pub fn topology(&self, id: &str) -> Result<TopologyRecord, String> {
@@ -1132,9 +1146,13 @@ pub struct DestroyReport {
 /// Settings and the WebKit cache stay in place.
 pub fn destroy_messenger_data(root: &Path) -> Result<DestroyReport, String> {
     let report = DestroyReport {
-        topologies: count_files(&root.join("topologies"), "json", Some("index.json"))?,
-        identities: count_files(&root.join("identities"), "json", None)?,
-        contacts: count_files(&root.join("contacts"), "json", None)?,
+        topologies: count_files(
+            &root.join("topologies"),
+            "json",
+            &["index.json", "found.json"],
+        )?,
+        identities: count_files(&root.join("identities"), "json", &[])?,
+        contacts: count_files(&root.join("contacts"), "json", &[])?,
         conversations: count_nested_files(&root.join("messages"), "jsonl")?,
     };
 
@@ -1160,7 +1178,7 @@ pub fn destroy_messenger_data(root: &Path) -> Result<DestroyReport, String> {
     Ok(report)
 }
 
-fn count_files(dir: &Path, extension: &str, skip_name: Option<&str>) -> Result<usize, String> {
+fn count_files(dir: &Path, extension: &str, skip: &[&str]) -> Result<usize, String> {
     if !dir.is_dir() {
         return Ok(0);
     }
@@ -1172,9 +1190,8 @@ fn count_files(dir: &Path, extension: &str, skip_name: Option<&str>) -> Result<u
         if !path.is_file() {
             continue;
         }
-        if skip_name
-            .is_some_and(|skip| path.file_name().and_then(|name| name.to_str()) == Some(skip))
-        {
+        let name = path.file_name().and_then(|name| name.to_str());
+        if name.is_some_and(|name| skip.contains(&name)) {
             continue;
         }
         if path.extension().and_then(|ext| ext.to_str()) == Some(extension) {
@@ -1194,7 +1211,7 @@ fn count_nested_files(dir: &Path, extension: &str) -> Result<usize, String> {
         let entry = entry.map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
         let path = entry.path();
         if path.is_dir() {
-            count += count_files(&path, extension, None)?;
+            count += count_files(&path, extension, &[])?;
         }
     }
     Ok(count)
@@ -1411,6 +1428,7 @@ mod tests {
         let store = super::Store::open(root.clone()).unwrap();
         std::fs::write(root.join("topologies").join("one.json"), "{}").unwrap();
         std::fs::write(root.join("topologies").join("index.json"), "[]").unwrap();
+        std::fs::write(root.join("topologies").join("found.json"), "{}").unwrap();
         std::fs::write(root.join("identities").join("peer.key.json"), "{}").unwrap();
         std::fs::write(root.join("contacts").join("peer.json"), "[]").unwrap();
         std::fs::create_dir_all(root.join("messages").join("local")).unwrap();

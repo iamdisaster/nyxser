@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use nym_blind_sdk::mux::{MuxAcceptor, MuxConfig, MuxRole, MuxSession, MuxStream};
 use nym_blind_sdk::{
-    parse_peer_id_hex, BlindListener, BlindNode, BlindStream, BlindStreamHandle, IdentityKeypair,
-    KeyFile, NymMixnetMode, RecoveryProfile, TrafficProfile,
+    parse_peer_id_hex, BlindListener, BlindNode, BlindStream, BlindStreamHandle, DiscoveryConfig,
+    EpochTopology, IdentityKeypair, KeyFile, NymMixnetMode, RecoveryProfile, ReqwestDiscoveryHttp,
+    TrafficProfile,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
@@ -18,10 +19,11 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use uuid::Uuid;
 
+use crate::auto::{self, AUTO_ID};
 use crate::store::{
-    clamp_remote_sent_at_ms, infer_mime_type, is_previewable_image_mime, now_ms,
+    clamp_remote_sent_at_ms, infer_mime_type, is_previewable_image_mime, load_topology_json, now_ms,
     parse_authorities, sanitize_file_name, sort_messages, toggle_reaction_map, unread_count,
-    Contact, FileAttachment, IdentityRecord, ReplyPreview, SearchHit, Settings, Store,
+    Contact, FileAttachment, IdentityRecord, LoadedTopology, ReplyPreview, SearchHit, Settings, Store,
     StoredMessage, TopologyRecord,
 };
 
@@ -95,6 +97,8 @@ pub struct SessionView {
     pub traffic_mode: String,
     pub gateways: usize,
     pub detail: String,
+    /// Why "Automatic" uses a file, if it does.
+    pub notice: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -237,7 +241,10 @@ struct UnconfirmedItem {
 struct Inner {
     store: Store,
     settings: Settings,
+    /// The user's choice. "Automatic" has the id [`AUTO_ID`].
     topology: Option<TopologyRecord>,
+    /// What the connection really uses, and why it is not the choice.
+    in_use: Option<(TopologyRecord, Option<String>)>,
     identity: Option<ActiveIdentity>,
     ephemeral: Option<ActiveIdentity>,
     node: Option<Arc<BlindNode>>,
@@ -259,6 +266,15 @@ struct Inner {
     generation: u64,
     next_session_id: u64,
     detail: String,
+}
+
+impl Inner {
+    fn topology_in_use(&self) -> Option<&TopologyRecord> {
+        self.in_use
+            .as_ref()
+            .map(|(topology, _)| topology)
+            .or(self.topology.as_ref())
+    }
 }
 
 impl Inner {
@@ -324,6 +340,7 @@ impl ChatState {
                 store,
                 settings,
                 topology: None,
+                in_use: None,
                 identity: None,
                 ephemeral: None,
                 node: None,
@@ -383,7 +400,11 @@ impl ChatState {
         let remember = inner.store.remember()?;
         Ok(BootstrapView {
             settings: inner.settings.clone(),
-            topologies: inner.store.topologies()?,
+            topologies: {
+                let mut all = vec![inner.store.found_relays()?.record()];
+                all.extend(inner.store.topologies()?);
+                all
+            },
             identities: inner.store.identities()?,
             remember_peer_id: if remember.enabled {
                 remember.peer_id
@@ -396,6 +417,7 @@ impl ChatState {
 
     pub async fn session(&self) -> SessionView {
         let inner = self.inner.lock().await;
+        let topology = inner.topology_in_use();
         SessionView {
             connected: inner.node.is_some(),
             peer_id: inner
@@ -408,26 +430,17 @@ impl ChatState {
                 .as_ref()
                 .map(|identity| identity.persistent)
                 .unwrap_or(false),
-            topology: inner.topology.as_ref().map(|topology| topology.name.clone()),
-            epoch_id: inner
-                .topology
-                .as_ref()
-                .map(|topology| topology.epoch_id)
-                .unwrap_or(0),
-            fingerprint: inner
-                .topology
-                .as_ref()
+            topology: topology.map(|topology| topology.name.clone()),
+            epoch_id: topology.map_or(0, |topology| topology.epoch_id),
+            fingerprint: topology
                 .map(|topology| topology.fingerprint.clone())
                 .filter(|fp| !fp.is_empty()),
-            relays: inner
-                .topology
-                .as_ref()
-                .map(|topology| topology.relays)
-                .unwrap_or(0),
+            relays: topology.map_or(0, |topology| topology.relays),
             nym_mode: inner.settings.nym_mode.clone(),
             traffic_mode: inner.settings.traffic_mode.clone(),
             gateways: inner.settings.gateways.max(1),
             detail: inner.detail.clone(),
+            notice: inner.in_use.as_ref().and_then(|(_, notice)| notice.clone()),
         }
     }
 
@@ -471,7 +484,11 @@ pub async fn choose_topology(state: &ChatState, id: String) -> Result<BootstrapV
     if inner.node.is_some() {
         return Err("disconnect before changing topology".to_string());
     }
-    let topology = inner.store.topology(&id)?;
+    let topology = if id == AUTO_ID {
+        inner.store.found_relays()?.record()
+    } else {
+        inner.store.topology(&id)?
+    };
     inner.topology = Some(topology);
     inner.detail = "Select an identity.".to_string();
     drop(inner);
@@ -564,6 +581,100 @@ pub async fn save_settings(state: &ChatState, settings: Settings) -> Result<Sett
     Ok(settings)
 }
 
+/// The relays for one connection.
+struct Relays {
+    record: TopologyRecord,
+    loaded: LoadedTopology,
+    /// Previous epoch, and the Unix time until which it is accepted.
+    grace: Option<(EpochTopology, u64)>,
+    notice: Option<String>,
+}
+
+const MIN_RELAYS: usize = 4;
+
+async fn relays_for(
+    state: &ChatState,
+    choice: &TopologyRecord,
+    settings: &Settings,
+) -> Result<Relays, String> {
+    if choice.id != AUTO_ID {
+        return relays_from_file(state, choice, settings, None).await;
+    }
+    #[allow(unused_mut)]
+    let mut config = DiscoveryConfig {
+        min_relays: MIN_RELAYS,
+        ..DiscoveryConfig::default()
+    };
+    // For tests with relays of your own: the server to read the Nym nodes from.
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("NYXSER_NODE_LIST") {
+        config.node_status_urls = vec![url];
+    }
+    let http = ReqwestDiscoveryHttp::new().map_err(|e| e.to_string())?;
+    let saved = state.inner.lock().await.store.found_relays()?;
+    let reason = match auto::find(&config, &http, saved, now_ms()).await {
+        Ok(answer) => {
+            let found = answer.found;
+            state.inner.lock().await.store.save_found_relays(&found)?;
+            if let Some(primary) = &found.primary {
+                let grace = match (&found.grace, answer.grace_until) {
+                    (Some(previous), Some(until)) => {
+                        Some((load_topology_json(previous, settings)?.topology, until))
+                    }
+                    _ => None,
+                };
+                let loaded = load_topology_json(primary, settings)?;
+                return Ok(Relays {
+                    record: TopologyRecord {
+                        fingerprint: loaded.fingerprint.clone(),
+                        ..found.record()
+                    },
+                    loaded,
+                    grace,
+                    notice: None,
+                });
+            }
+            match found.relays {
+                0 => "The Nym network has no relays for Nyxser yet".to_string(),
+                n => format!("The Nym network has only {n} of the {MIN_RELAYS} relays needed"),
+            }
+        }
+        Err(err) => {
+            tracing::warn!("cannot look for relays: {err}");
+            "The Nym network did not say which relays there are".to_string()
+        }
+    };
+    let newest = state.inner.lock().await.store.topologies()?.pop();
+    match newest {
+        Some(file) => {
+            let notice = format!("{reason}. Using {}.", file.name);
+            relays_from_file(state, &file, settings, Some(notice)).await
+        }
+        None => Err(format!("{reason}. Add a topology file to connect.")),
+    }
+}
+
+async fn relays_from_file(
+    state: &ChatState,
+    file: &TopologyRecord,
+    settings: &Settings,
+    notice: Option<String>,
+) -> Result<Relays, String> {
+    let loaded = {
+        let inner = state.inner.lock().await;
+        inner.store.load_stored_topology(&file.path, settings)?
+    };
+    if loaded.topology.len() < MIN_RELAYS {
+        return Err(format!("topology must list at least {MIN_RELAYS} relays"));
+    }
+    Ok(Relays {
+        record: file.clone(),
+        loaded,
+        grace: None,
+        notice,
+    })
+}
+
 pub async fn connect_identity(
     app: AppHandle,
     state: Arc<ChatState>,
@@ -643,23 +754,27 @@ pub async fn connect_identity(
         .parse::<NymMixnetMode>()
         .map_err(|e| format!("nym mode: {e}"))?;
     let (traffic_profile, recovery_profile) = profiles_for_traffic_mode(&settings.traffic_mode);
-    let loaded = {
-        let inner = state.inner.lock().await;
-        inner.store.load_stored_topology(&topology.path, &settings)?
+    let relays = match relays_for(&state, &topology, &settings).await {
+        Ok(relays) => relays,
+        Err(err) => {
+            let mut inner = state.inner.lock().await;
+            inner.identity = None;
+            inner.detail = "Select an identity.".to_string();
+            return Err(err);
+        }
     };
-    if loaded.topology.len() < 4 {
-        let mut inner = state.inner.lock().await;
-        inner.identity = None;
-        inner.detail = "Select an identity.".to_string();
-        return Err("topology must list at least 4 relays".to_string());
-    }
 
     let builder = BlindNode::builder().identity(keypair);
-    let builder = if loaded.signed {
-        builder.verified_topology(loaded.topology)
+    let mut builder = if relays.loaded.signed {
+        builder.verified_topology(relays.loaded.topology)
     } else {
-        builder.unsigned_topology(loaded.topology)
+        builder.unsigned_topology(relays.loaded.topology)
     };
+    if let Some((previous, until)) = relays.grace {
+        builder = builder
+            .grace_topology(previous)
+            .grace_expires_at_unix_secs(until);
+    }
     let node = match builder
         .nym_mode(mode)
         .traffic_profile(traffic_profile)
@@ -695,6 +810,7 @@ pub async fn connect_identity(
         let mut inner = state.inner.lock().await;
         inner.generation = inner.generation.wrapping_add(1);
         inner.node = Some(Arc::clone(&node));
+        inner.in_use = Some((relays.record, relays.notice));
         inner.shutdown_tx = Some(shutdown_tx);
         inner.detail = format!("Online as {local_peer}");
         inner.generation
@@ -777,6 +893,7 @@ pub async fn disconnect(
     {
         let mut inner = state.inner.lock().await;
         inner.identity = None;
+        inner.in_use = None;
         inner.memory_files.clear();
         inner.memory_files_bytes = 0;
         inner.detail = "Select an identity.".to_string();
@@ -884,11 +1001,7 @@ pub async fn peer_telemetry(state: &ChatState, peer_hex: String) -> Result<Circu
     let peer = parse_peer_id_hex(peer_hex.trim()).map_err(|e| format!("peer id: {e}"))?;
     let peer_id = peer.to_string();
     let inner = state.inner.lock().await;
-    let topology_relays = inner
-        .topology
-        .as_ref()
-        .map(|t| t.relays)
-        .unwrap_or(0);
+    let topology_relays = inner.topology_in_use().map_or(0, |t| t.relays);
     let default_mode = inner.settings.traffic_mode.clone();
 
     let Some(session) = inner
@@ -1015,7 +1128,7 @@ pub async fn rotate_peer_circuit(state: &ChatState, peer_hex: String) -> Result<
     let peer_id = peer.to_string();
     let (handle, relays) = {
         let inner = state.inner.lock().await;
-        let relays = inner.topology.as_ref().map(|t| t.relays).unwrap_or(0);
+        let relays = inner.topology_in_use().map_or(0, |t| t.relays);
         let session = inner
             .sessions
             .get(&peer_id)

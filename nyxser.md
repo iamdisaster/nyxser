@@ -36,7 +36,11 @@ Nyxser asks three things, in this order: how to protect your data, which relays 
 
 ### 2. Relay topology
 
-The topology is the file that lists the relays. Get it from whoever runs them. Everyone who wants to talk together needs the **same file**.
+The topology is the list of relays. Everyone who wants to talk together needs the **same one**, either from a file or with **Automatic**.
+
+#### From a file
+
+Get the file from whoever runs the relays.
 
 1. Press **Import Manifest** and pick the file, or press **Paste Path** and type its path.
 2. Select it in the list.
@@ -55,6 +59,18 @@ Two things to know:
 
 - Nyxser keeps its own copy. If the original file changes, import it again.
 - A signature proves something only if you know whose it is. Without [pinned authorities](#settings), Nyxser accepts the authorities that the file names itself.
+
+#### Automatic
+
+> **Experimental.** No operator of a Nym node announces a relay yet, so for now this always uses your file.
+
+**Automatic** is the first entry, and it is selected until you choose or import a file. It needs no file: when you connect, Nyxser looks for the relays that operators of Nym nodes announce. [How it works](https://github.com/iamdisaster/nym-blind/blob/main/crates/nym-blind-sdk/sdk.md#discovery).
+
+- With fewer than 4 relays, or without an answer, it uses the **newest file** that you imported, and says so. Without a file you come back to this screen.
+- The list stays the same for one epoch, about six and a half days. Nyxser downloads it once, about 3.5 MB, and keeps it. If there were too few relays, it looks again after a day.
+- If Nyxser stays connected into the next epoch, disconnect and connect again to get the new list.
+- If your group uses a file, **choose that file**. Automatic can find other relays, and then you do not reach each other.
+- The search does not go through the mixnet. Public Nym and Nyx servers see your IP address.
 
 ### 3. Identity
 
@@ -229,7 +245,7 @@ Without `--datadir`, the folder on Linux is `~/.local/share/net.nyxser.messenger
 
 | Path | Content | Protected by a master key |
 | --- | --- | --- |
-| `topologies/` | Imported topologies and their list | Yes |
+| `topologies/` | Imported topologies, their list, and the relays that Automatic found | Yes |
 | `identities/<peer id>.key.json` | Your persistent identities | Yes |
 | `contacts/<your peer id>.json` | Contacts | Yes |
 | `messages/<your peer id>/<peer id>.jsonl` | One file per conversation | Yes |
@@ -332,6 +348,8 @@ When a relay gets a new address, the old file no longer matches. Sign a new one,
 | What you see | What to do |
 | --- | --- |
 | `topology must list at least 4 relays` | The file has too few relays. Ask for a complete one |
+| `The Nym network has no relays for Nyxser yet`, or `has only … of the 4 relays needed` | Automatic found too few. Import a topology file |
+| `The Nym network did not say which relays there are` | The public servers did not answer. Try again later, or import a topology file |
 | `topology verification failed` | A signature is missing or wrong, or the pinned authorities in the settings are not the ones who signed |
 | `topology: …` | The file is not a topology, or it is damaged |
 | `failed to connect to the relays` | Check your internet connection and that the relays are running. If they were restarted with a new address, import the new topology |
@@ -354,6 +372,7 @@ Nyxser is a [Tauri 2](https://v2.tauri.app) program: the window is a web page in
 | `src-tauri/src/main.rs` | Command line |
 | `src-tauri/src/lib.rs` | Starts the window, and lists the commands that the page can call |
 | `src-tauri/src/chat.rs` | Connection, sessions, messages, files |
+| `src-tauri/src/auto.rs` | Finds the relays for **Automatic** |
 | `src-tauri/src/store.rs` | Local data, topology checks |
 | `src-tauri/src/vault.rs` | Master key and encryption |
 | `src-tauri/src/qr.rs` | QR codes |

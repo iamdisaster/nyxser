@@ -332,8 +332,11 @@ function activeConversation() {
   };
 }
 
+const AUTO_TOPOLOGY = "auto";
+
 function topologyMeta(topology) {
   if (!topology) return "";
+  if (topology.id === AUTO_TOPOLOGY && !topology.relays) return "finds the relays";
   const parts = [`${topology.relays} relays`];
   if (topology.epoch_id) parts.push(`Epoch ${topology.epoch_id}`);
   parts.push(topology.signed === false ? "unsigned" : "signed");
@@ -375,24 +378,17 @@ function openPathDrawer() {
 
 function renderTopologies() {
   const list = document.getElementById("topology-list");
-  const empty = document.getElementById("topology-empty");
   const summary = document.getElementById("topology-dock-summary");
   const topologies = state.bootstrap?.topologies || [];
 
   list.replaceChildren();
-  empty.classList.toggle("hidden", topologies.length > 0);
-  list.classList.toggle("hidden", topologies.length === 0);
 
-  if (
-    state.selectedTopologyId &&
-    !topologies.some((item) => item.id === state.selectedTopologyId)
-  ) {
+  if (!topologies.some((item) => item.id === state.selectedTopologyId)) {
     state.selectedTopologyId = topologies[0]?.id || null;
-  } else if (!state.selectedTopologyId && topologies.length >= 1) {
-    state.selectedTopologyId = topologies[topologies.length - 1].id;
   }
 
   for (const topology of topologies) {
+    const automatic = topology.id === AUTO_TOPOLOGY;
     const selected = topology.id === state.selectedTopologyId;
     const card = document.createElement("div");
     card.className = `topo-card${selected ? " selected" : ""}`;
@@ -416,7 +412,10 @@ function renderTopologies() {
     badges.className = "topo-badges";
 
     const verifiedBadge = document.createElement("span");
-    if (topology.signed === false) {
+    if (automatic) {
+      verifiedBadge.className = "t-badge emerald";
+      verifiedBadge.textContent = "No file needed";
+    } else if (topology.signed === false) {
       verifiedBadge.className = "t-badge";
       verifiedBadge.textContent = "Unsigned";
     } else {
@@ -428,7 +427,7 @@ function renderTopologies() {
     const relaysBadge = document.createElement("span");
     relaysBadge.className = "t-badge blue";
     relaysBadge.textContent = `${topology.relays} relays`;
-    badges.appendChild(relaysBadge);
+    if (topology.relays) badges.appendChild(relaysBadge);
 
     if (topology.epoch_id) {
       const epochBadge = document.createElement("span");
@@ -478,12 +477,20 @@ function renderTopologies() {
       card.appendChild(fpBar);
     }
 
+    if (automatic) {
+      const about = document.createElement("p");
+      about.className = "topo-about";
+      about.textContent =
+        "Nyxser finds the relays on the Nym network. If there are not enough, it uses the newest file you added.";
+      card.appendChild(about);
+    }
+
     // Bottom row: routing note + timestamp + delete action
     const foot = document.createElement("div");
     foot.className = "topo-card-foot";
     const footNote = document.createElement("span");
     const importedWhen = topology.imported_at_ms
-      ? `Added ${formatListTime(topology.imported_at_ms)}`
+      ? `${automatic ? "Last checked" : "Added"} ${formatListTime(topology.imported_at_ms)}`
       : "";
     footNote.textContent = importedWhen;
 
@@ -504,8 +511,12 @@ function renderTopologies() {
       toast("Removed imported topology.", "info");
     });
     inlineActions.appendChild(delBtn);
-    foot.append(footNote, inlineActions);
-    card.appendChild(foot);
+    if (automatic) {
+      foot.append(footNote);
+    } else {
+      foot.append(footNote, inlineActions);
+    }
+    if (!automatic || importedWhen) card.appendChild(foot);
 
     card.addEventListener("click", () => {
       state.selectedTopologyId = topology.id;
@@ -522,9 +533,11 @@ function renderTopologies() {
 
   const chosen = topologies.find((t) => t.id === state.selectedTopologyId);
   if (chosen) {
-    summary.textContent = `${chosen.name} · ${chosen.relays} relays`;
+    summary.textContent = chosen.relays
+      ? `${chosen.name} · ${chosen.relays} relays`
+      : `${chosen.name} · finds the relays when you connect`;
   } else {
-    summary.textContent = "Add a topology with at least 4 relays to continue.";
+    summary.textContent = "Choose a topology to continue.";
   }
   document.getElementById("topology-next").disabled = !chosen;
 }
@@ -1700,7 +1713,7 @@ function startConnectProgress(identity) {
   for (const label of [
     identity.label,
     settings?.nym_mode || "nym-default",
-    topo ? `${topo.relays} relays` : "relays",
+    topo?.relays ? `${topo.relays} relays` : "relays",
     `${settings?.gateways || 1} ${(settings?.gateways || 1) === 1 ? "gateway" : "gateways"}`,
   ]) {
     const chip = document.createElement("span");
@@ -1710,7 +1723,9 @@ function startConnectProgress(identity) {
   }
 
   detailEl.textContent =
-    topo?.signed === false
+    topo?.id === AUTO_TOPOLOGY
+      ? "Looking for relays on the Nym network…"
+      : topo?.signed === false
       ? "Opening your connection to the mixnet…"
       : "Checking the topology and opening your connection to the mixnet…";
   state.connectTimer = setInterval(() => {
@@ -1745,8 +1760,15 @@ async function connectSelected(remember) {
     });
     stopConnectProgress();
     await enterMessenger(session);
+    if (session.notice) toast(session.notice, "info");
   } catch (_err) {
     stopConnectProgress();
+    state.bootstrap = await call("bootstrap");
+    if (state.bootstrap.selected_topology?.id === AUTO_TOPOLOGY && state.bootstrap.topologies.length === 1) {
+      // There is no file to fall back to, so this is the step where the user can help.
+      backToTopology();
+      return;
+    }
     show("identity");
     renderIdentities();
   }
@@ -2000,7 +2022,6 @@ document.getElementById("form-vault-unlock").addEventListener("submit", async (e
 
 /* TOPOLOGY SCREEN LISTENERS */
 document.getElementById("browse-topology").addEventListener("click", pickAndImportTopology);
-document.getElementById("empty-browse-topology").addEventListener("click", pickAndImportTopology);
 document.getElementById("toggle-topo-path").addEventListener("click", () => {
   const drawer = document.getElementById("form-import-topology");
   if (drawer.classList.contains("hidden")) {
@@ -2009,7 +2030,6 @@ document.getElementById("toggle-topo-path").addEventListener("click", () => {
     drawer.classList.add("hidden");
   }
 });
-document.getElementById("empty-paste-topology").addEventListener("click", openPathDrawer);
 document.getElementById("close-topo-path").addEventListener("click", () => {
   document.getElementById("form-import-topology").classList.add("hidden");
 });

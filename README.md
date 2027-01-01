@@ -47,7 +47,7 @@ Version 0.1.0. Before you rely on it, you should know:
 
 To use it:
 
-- a topology file with at least 4 running relays; 6 or more are better. See [The shared topology](#the-shared-topology)
+- a topology file with at least 4 running relays; 6 or more are better. Nyxser can also find relays by itself, but nobody announces any yet. See [The shared topology](#the-shared-topology)
 - internet access with enough upload. In the normal mode, Nyxser sends about 1.1 Mbit/s **all the time** while it is connected, even when nobody is chatting. See [Nym modes](https://github.com/iamdisaster/nym-blind/blob/main/nym-development_vs_nym_default.md#what-it-means-for-the-connection)
 - `zenity` or `kdialog` on Linux, for the file dialogs
 
@@ -83,7 +83,14 @@ A message that shows **Delivered** has arrived.
 
 ## The shared topology
 
-The topology is a JSON file that lists the relays. Nyxser has no central directory, so two people can find each other only if both imported the same file: the same relays, the same `epoch_id` and the same `epoch_seed`.
+The topology is a JSON file that lists the relays. Nyxser has no central directory, so two people can find each other only if both use the same one: the same relays, the same `epoch_id` and the same `epoch_seed`.
+
+There are two ways to get it:
+
+- **A file** from whoever runs the relays. Everybody imports the same one.
+- **Automatic**, without a file. Nyxser looks for relays that operators of Nym nodes announce, and everybody gets the same list. [How it works](https://github.com/iamdisaster/nym-blind/blob/main/crates/nym-blind-sdk/sdk.md#discovery). This is experimental: no operator announces a relay yet, so for now Nyxser falls back to the newest file that you imported.
+
+Good to know:
 
 - A conversation uses 4 relays at a time. More relays give it spares for when one fails or when you change the route.
 - A **signed** topology is approved by several authorities, and Nyxser checks their signatures. An **unsigned** one is taken as it is. Use unsigned files only for tests.
@@ -113,6 +120,7 @@ Not covered:
 - **A `PeerId` is a permanent name.** Whoever knows yours can recognise you under it, and a relay that knows it can tell when you are connected. Use a separate identity for each group if that matters.
 - **Relays run by the same operator can work together** and compare timing. Use relays from different operators.
 - **An unsigned topology is not protected.** Whoever can change the file can choose your relays.
+- **Automatic asks public Nym and Nyx servers, not through the mixnet.** They see your IP address, and a wrong answer from them leads to wrong relays. Choose a file to avoid this.
 - **Without a master key, your local data is readable** by anyone who can read your files. With one, they can still see how many conversations and files there are, how big they are, and when they changed.
 
 No independent security audit is documented in this repository.

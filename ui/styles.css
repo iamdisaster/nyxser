@@ -602,77 +602,6 @@ svg {
   background: var(--bg);
 }
 
-/* HERO EMPTY STATE FOR TOPOLOGIES */
-.hero-empty {
-  padding: 42px 32px;
-  border-radius: 22px;
-  background: linear-gradient(180deg, rgba(20, 26, 40, 0.78), rgba(13, 17, 26, 0.86));
-  border: 1px dashed rgba(93, 149, 255, 0.35);
-  box-shadow: var(--specular);
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.hero-empty-diagram {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  padding: 11px 18px;
-  margin-bottom: 20px;
-  border-radius: 16px;
-  background: rgba(7, 9, 14, 0.72);
-  border: 1px solid var(--line);
-}
-
-.diag-node {
-  padding: 7px 12px;
-  border-radius: 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--line-strong);
-  font-size: 12px;
-  font-weight: 680;
-  color: var(--text-soft);
-  display: grid;
-  place-items: center;
-}
-.diag-node.accent {
-  background: rgba(59, 123, 255, 0.18);
-  border-color: rgba(93, 149, 255, 0.5);
-  color: var(--blue-2);
-  padding: 8px 11px;
-}
-
-.diag-paths {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-family: var(--mono);
-  font-size: 10.5px;
-  color: var(--muted);
-}
-
-.hero-empty h3 {
-  margin: 0 0 8px;
-  font-size: 20px;
-}
-
-.hero-empty p {
-  margin: 0 0 22px;
-  max-width: 460px;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.55;
-}
-
-.hero-empty-btns {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  justify-content: center;
-}
-
 /* ========================================================================= */
 /* SCULPTED TOPOLOGY CARDS DECK                                              */
 /* ========================================================================= */
@@ -833,6 +762,13 @@ svg {
 .topo-fp-text strong {
   color: var(--text-soft);
   font-weight: 600;
+}
+
+.topo-about {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-soft);
 }
 
 .topo-card-foot {
