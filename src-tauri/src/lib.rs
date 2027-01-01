@@ -3,6 +3,7 @@ mod android_files;
 #[cfg(target_os = "android")]
 mod android_tls;
 mod chat;
+mod qr;
 mod store;
 mod vault;
 
@@ -483,6 +484,11 @@ async fn mark_messenger_read(
     mark_conversation_read(&state, peer_id).await
 }
 
+#[tauri::command]
+fn qr_code(text: String) -> Result<qr::QrView, String> {
+    qr::encode(&text)
+}
+
 pub fn destroy() -> Result<(), String> {
     if other_nyxser_running() {
         return Err("close Nyxser before --destroy".to_string());
@@ -622,7 +628,8 @@ pub fn run() {
             save_messenger_contact,
             delete_messenger_conversation,
             remove_messenger_contact,
-            mark_messenger_read
+            mark_messenger_read,
+            qr_code
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nyxser");

@@ -25,6 +25,8 @@ const state = {
   previewCache: new Map(),
   openReactionPickerId: null,
   lightboxMsg: null,
+  qrPeer: null,
+  openedPeer: null,
   circuitTimer: null,
   dialog: null,
   connectTimer: null,
@@ -235,6 +237,78 @@ async function copyText(value, doneMsg, flashButton) {
   } catch (_err) {
     toast(value, "info", 5000);
   }
+}
+
+/* Shows as much of a PeerId as the element has room for. CSS cuts the first
+   part, so the last characters always stay visible. */
+function fitPeer(element, peerId) {
+  const head = document.createElement("span");
+  head.className = "peer-fit-head";
+  head.textContent = peerId.slice(0, -6);
+  const tail = document.createElement("span");
+  tail.textContent = peerId.slice(-6);
+  element.replaceChildren(head, tail);
+}
+
+/* SHARING A PEERID: LINK & QR CODE */
+function peerLink(peerId) {
+  return `nyxser://chat/${peerId}`;
+}
+
+/* Accepts a bare PeerId, a link, or a message that contains a link. */
+function peerIdFrom(text) {
+  const link = /nyxser:\/\/chat\/([0-9a-f]{64})(?![0-9a-f])/i.exec(text);
+  return link ? link[1].toLowerCase() : text.trim();
+}
+
+/* Android has a share sheet. Elsewhere the link goes to the clipboard. */
+function sharePeer(peerId) {
+  const link = peerLink(peerId);
+  if (window.NyxserAndroid) {
+    window.NyxserAndroid.share(link);
+  } else {
+    copyText(link, "Link copied. Paste it wherever you want to send it.");
+  }
+}
+
+async function showPeerQr(peerId, label) {
+  const link = peerLink(peerId);
+  const code = await call("qr_code", { text: link });
+  const quiet = 4; // Scanners need an empty border of 4 units.
+  const svg = document.createElementNS(SVG_NS, "svg");
+  const side = code.size + 2 * quiet;
+  svg.setAttribute("viewBox", `${-quiet} ${-quiet} ${side} ${side}`);
+  svg.setAttribute("shape-rendering", "crispEdges");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "QR code");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", code.path);
+  svg.appendChild(path);
+  document.getElementById("qr-box").replaceChildren(svg);
+  document.getElementById("qr-title").textContent = label || "QR code";
+  document.getElementById("qr-link").textContent = link;
+  state.qrPeer = peerId;
+  document.getElementById("qr").classList.remove("hidden");
+}
+
+/* A link that was opened from another app. It only fills in the form: nothing
+   is sent, and no contact is added, until the person presses the button. */
+function useOpenedLink() {
+  const opened = window.NyxserAndroid?.takeLink();
+  if (opened) {
+    state.openedPeer = peerIdFrom(opened);
+    if (screens.chat.classList.contains("hidden")) {
+      toast("Connect first. The new chat opens after that.", "info", 5000);
+    }
+  }
+  if (!state.openedPeer || screens.chat.classList.contains("hidden")) return;
+  if (isPhoneLayout()) closePhoneChat();
+  setTab("chats");
+  document.getElementById("new-chat").classList.remove("hidden");
+  document.getElementById("contact-peer").value = state.openedPeer;
+  state.openedPeer = null;
+  updatePeerHint();
+  document.getElementById("contact-name").focus();
 }
 
 function activeConversation() {
@@ -572,7 +646,32 @@ function renderIdentities() {
       copyText(identity.peer_id, "PeerId copied.", copyBtn);
     });
 
-    idBar.append(hexEl, copyBtn);
+    const shareBtn = document.createElement("button");
+    shareBtn.type = "button";
+    shareBtn.className = "copy-pill-btn";
+    shareBtn.title = "Share a link to this PeerId";
+    shareBtn.setAttribute("aria-label", shareBtn.title);
+    shareBtn.append(svgIcon("i-share"));
+    shareBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      sharePeer(identity.peer_id);
+    });
+
+    const qrBtn = document.createElement("button");
+    qrBtn.type = "button";
+    qrBtn.className = "copy-pill-btn";
+    qrBtn.title = "Show this PeerId as a QR code";
+    qrBtn.setAttribute("aria-label", qrBtn.title);
+    qrBtn.append(svgIcon("i-qr"));
+    qrBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      showPeerQr(identity.peer_id, identity.label);
+    });
+
+    const idActions = document.createElement("div");
+    idActions.className = "persona-id-actions";
+    idActions.append(copyBtn, shareBtn, qrBtn);
+    idBar.append(hexEl, idActions);
     card.append(top, idBar);
 
     card.addEventListener("click", () => {
@@ -1553,7 +1652,7 @@ async function enterMessenger(session) {
   kindEl.textContent = session.persistent ? "persistent" : "ephemeral";
   kindEl.className = `mini-pill ${session.persistent ? "persistent" : "ephemeral"}`;
   document.getElementById("me-net").textContent = `${session.nym_mode} · ${session.relays} relays · ${session.gateways} gw`;
-  document.getElementById("copy-peer-text").textContent = shortPeer(session.peer_id || "");
+  fitPeer(document.getElementById("copy-peer-text"), session.peer_id || "");
 
   paintAvatar(document.getElementById("me-avatar"), session.label || "N", session.peer_id);
   document.getElementById("me-avatar").title = `${session.label || "Identity"} — Click to copy PeerId`;
@@ -1562,6 +1661,7 @@ async function enterMessenger(session) {
   setTab("chats");
   renderMessages(true);
   await refreshLists();
+  useOpenedLink();
 }
 
 /* CONNECT PROGRESS TIMER */
@@ -1580,7 +1680,7 @@ function startConnectProgress(identity) {
     identity.label,
     settings?.nym_mode || "nym-default",
     topo ? `${topo.relays} blind relays` : "relays",
-    `${settings?.gateways || 2} gateways`,
+    `${settings?.gateways || 1} ${(settings?.gateways || 1) === 1 ? "gateway" : "gateways"}`,
   ]) {
     const chip = document.createElement("span");
     chip.className = "chip";
@@ -1706,7 +1806,9 @@ function toggleNewChat() {
 }
 
 function updatePeerHint() {
-  const raw = document.getElementById("contact-peer").value.trim();
+  const input = document.getElementById("contact-peer");
+  const raw = peerIdFrom(input.value);
+  if (raw !== input.value.trim()) input.value = raw;
   const hint = document.getElementById("peer-valid-hint");
   if (!raw) {
     hint.textContent = "0 / 64 hex characters";
@@ -1967,6 +2069,22 @@ document.getElementById("copy-peer").addEventListener("click", () => {
   if (state.session?.peer_id) copyText(state.session.peer_id, "Your PeerId was copied.");
 });
 
+document.getElementById("share-peer").addEventListener("click", () => {
+  if (state.session?.peer_id) sharePeer(state.session.peer_id);
+});
+
+document.getElementById("qr-peer").addEventListener("click", () => {
+  if (state.session?.peer_id) showPeerQr(state.session.peer_id, state.session.label);
+});
+
+document.getElementById("qr-close").addEventListener("click", () => {
+  document.getElementById("qr").classList.add("hidden");
+});
+document.getElementById("qr-copy").addEventListener("click", () => {
+  copyText(peerLink(state.qrPeer), "Link copied.");
+});
+document.getElementById("qr-share").addEventListener("click", () => sharePeer(state.qrPeer));
+
 document.getElementById("me-avatar").addEventListener("click", () => {
   if (state.session?.peer_id) copyText(state.session.peer_id, "Your PeerId was copied.");
 });
@@ -2017,10 +2135,10 @@ document.getElementById("contact-peer").addEventListener("input", updatePeerHint
 
 document.getElementById("new-chat").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const peerId = document.getElementById("contact-peer").value.trim();
+  const peerId = peerIdFrom(document.getElementById("contact-peer").value);
   const name = document.getElementById("contact-name").value.trim();
   if (!peerId) {
-    toast("Paste a 64-hex PeerId.", "error");
+    toast("Paste a PeerId or a nyxser:// link.", "error");
     document.getElementById("contact-peer").focus();
     return;
   }
@@ -2071,9 +2189,15 @@ document.getElementById("lightbox-save").addEventListener("click", async () => {
   if (saved) toast(`Saved verified image to ${saved}`, "success");
 });
 
-document.getElementById("messages").addEventListener("scroll", () => {
+let atLatestMessage = true;
+document.getElementById("messages").addEventListener("scroll", (e) => {
+  atLatestMessage = isNearBottom(e.currentTarget);
   syncJumpLatest();
 });
+/* The list gets shorter when the keyboard opens or the draft grows. */
+new ResizeObserver(([entry]) => {
+  if (atLatestMessage) entry.target.scrollTop = entry.target.scrollHeight;
+}).observe(document.getElementById("messages"));
 document.getElementById("jump-latest").addEventListener("click", scrollToBottom);
 window.addEventListener("resize", () => {
   if (document.getElementById("screen-chat").classList.contains("hidden")) return;
@@ -2211,6 +2335,12 @@ document.getElementById("details-rename").addEventListener("click", askSaveConta
 document.getElementById("details-copy").addEventListener("click", () => {
   if (state.activePeer) copyText(state.activePeer, "Full PeerId copied.");
 });
+document.getElementById("details-share").addEventListener("click", () => {
+  if (state.activePeer) sharePeer(state.activePeer);
+});
+document.getElementById("details-qr").addEventListener("click", () => {
+  if (state.activePeer) showPeerQr(state.activePeer, document.getElementById("details-name").textContent);
+});
 
 function askDeleteConversation() {
   if (!state.activePeer) return;
@@ -2286,7 +2416,7 @@ document.getElementById("form-settings").addEventListener("submit", async (e) =>
   const settings = {
     nym_mode: document.getElementById("setting-mode").value,
     traffic_mode: document.getElementById("setting-traffic-mode").value,
-    gateways: Number(document.getElementById("setting-gateways").value || 2),
+    gateways: Number(document.getElementById("setting-gateways").value || 1),
     trust_authorities: document
       .getElementById("setting-authorities")
       .value.split(/\s+/)
@@ -2315,6 +2445,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (!document.getElementById("lightbox").classList.contains("hidden")) {
       closeLightbox();
+    } else if (!document.getElementById("qr").classList.contains("hidden")) {
+      document.getElementById("qr").classList.add("hidden");
     } else if (!document.getElementById("dialog").classList.contains("hidden")) {
       closeDialog();
     } else if (!document.getElementById("settings").classList.contains("hidden")) {
@@ -2343,7 +2475,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-for (const modalId of ["settings", "dialog", "lightbox"]) {
+for (const modalId of ["settings", "dialog", "lightbox", "qr"]) {
   const modal = document.getElementById(modalId);
   modal.addEventListener("click", (e) => {
     if (e.target === modal) {
@@ -2398,4 +2530,7 @@ listen("chat-error", (event) => {
   toast(errorText(event.payload), "error");
 });
 
-boot().catch((err) => toast(errorText(err), "error"));
+/* LINKS OPENED FROM OTHER APPS (ANDROID) */
+window.addEventListener("nyxser-link", useOpenedLink);
+
+boot().then(useOpenedLink).catch((err) => toast(errorText(err), "error"));

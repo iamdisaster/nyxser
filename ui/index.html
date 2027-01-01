@@ -136,6 +136,16 @@
           <path d="M20 11a8 8 0 0 0-14.5-4.6M4 4v4h4"/>
           <path d="M4 13a8 8 0 0 0 14.5 4.6M20 20v-4h-4"/>
         </symbol>
+        <symbol id="i-share" viewBox="0 0 24 24">
+          <circle cx="18" cy="5" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <circle cx="6" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <circle cx="18" cy="19" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M8.3 10.7l7.4-4.3M8.3 13.3l7.4 4.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </symbol>
+        <symbol id="i-qr" viewBox="0 0 24 24">
+          <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M14 14h2.5v2.5H14zM17.5 17.5H20V20h-2.5zM18 14h2M14 18.5V20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </symbol>
         <symbol id="i-file" viewBox="0 0 24 24">
           <path d="M14 3.5H7.2A2.2 2.2 0 0 0 5 5.7v12.6a2.2 2.2 0 0 0 2.2 2.2h9.6a2.2 2.2 0 0 0 2.2-2.2V8.5L14 3.5Z"/>
           <path d="M14 3.5v5h5"/>
@@ -563,10 +573,18 @@
               </div>
               <span id="me-net" class="me-net">nym-default</span>
             </div>
-            <button id="copy-peer" type="button" class="peer-copy-chip" title="Copy your full 64-hex PeerId">
-              <span id="copy-peer-text"></span>
-              <svg><use href="#i-copy"/></svg>
-            </button>
+            <div class="me-actions">
+              <button id="copy-peer" type="button" class="peer-copy-chip" title="Copy your full 64-hex PeerId">
+                <span id="copy-peer-text" class="peer-fit"></span>
+                <svg><use href="#i-copy"/></svg>
+              </button>
+              <button id="share-peer" type="button" class="peer-copy-chip" title="Share a link to your PeerId" aria-label="Share a link to your PeerId">
+                <svg><use href="#i-share"/></svg>
+              </button>
+              <button id="qr-peer" type="button" class="peer-copy-chip" title="Show your PeerId as a QR code" aria-label="Show your PeerId as a QR code">
+                <svg><use href="#i-qr"/></svg>
+              </button>
+            </div>
           </div>
         </header>
 
@@ -589,7 +607,7 @@
               <svg><use href="#i-close"/></svg>
             </button>
           </div>
-          <input id="contact-peer" type="text" class="mono-input" placeholder="Paste 64-hex PeerId" spellcheck="false" autocomplete="off" />
+          <input id="contact-peer" type="text" class="mono-input" placeholder="Paste a PeerId or a nyxser:// link" spellcheck="false" autocomplete="off" />
           <div id="peer-valid-hint" class="peer-valid-hint">0 / 64 hex characters</div>
           <input id="contact-name" type="text" placeholder="Contact name (optional)" maxlength="64" autocomplete="off" />
           <button id="add-contact" type="submit" class="primary sm-btn">Open conversation</button>
@@ -742,6 +760,14 @@
           <button id="details-copy" type="button" class="ghost sm full-btn">
             <svg><use href="#i-copy"/></svg> Copy full PeerId
           </button>
+          <div class="details-share">
+            <button id="details-share" type="button" class="ghost sm" title="Share a link to this PeerId">
+              <svg><use href="#i-share"/></svg> Share
+            </button>
+            <button id="details-qr" type="button" class="ghost sm" title="Show this PeerId as a QR code">
+              <svg><use href="#i-qr"/></svg> QR code
+            </button>
+          </div>
         </div>
 
         <div class="details-card">
@@ -798,7 +824,7 @@
         <div class="sheet-grid">
           <label class="sheet-field">
             <span>Ephemeral gateways</span>
-            <input id="setting-gateways" type="number" min="1" max="8" value="2" />
+            <input id="setting-gateways" type="number" min="1" max="8" value="1" />
           </label>
           <label class="sheet-field">
             <span>Minimum authority quorum</span>
@@ -854,6 +880,25 @@
           </div>
         </div>
         <img id="lightbox-img" alt="Encrypted attachment preview" />
+      </div>
+    </div>
+
+    <!-- QR CODE OF A PEERID -->
+    <div id="qr" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="qr-title">
+      <div class="sheet narrow">
+        <div class="sheet-head">
+          <h2 id="qr-title">QR code</h2>
+          <button id="qr-close" type="button" class="mini-close" aria-label="Close">
+            <svg><use href="#i-close"/></svg>
+          </button>
+        </div>
+        <div id="qr-box" class="qr-box"></div>
+        <p class="lead compact">Scan it with a phone that has Nyxser, or send the link. Both sides need the same relay topology.</p>
+        <div id="qr-link" class="mono-box"></div>
+        <div class="gate-actions">
+          <button id="qr-copy" type="button" class="ghost">Copy link</button>
+          <button id="qr-share" type="button" class="primary">Share</button>
+        </div>
       </div>
     </div>
 

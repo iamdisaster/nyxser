@@ -1,6 +1,11 @@
 # rustls-platform-verifier calls this Kotlin component over JNI.
 -keep,includedescriptorclasses class org.rustls.platformverifier.** { *; }
 
+# The page calls these by name.
+-keepclassmembers class net.nyxser.messenger.MainActivity$Bridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
 # Add project specific ProGuard rules here.
 # You can control the set of applied configuration files using the
 # proguardFiles setting in build.gradle.

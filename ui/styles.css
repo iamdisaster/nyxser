@@ -1662,8 +1662,7 @@ textarea:focus,
 
 .me-card {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 8px;
   padding: 9px 11px;
   border-radius: 13px;
@@ -1703,6 +1702,59 @@ textarea:focus,
   font-family: var(--mono);
   font-size: 11px;
 }
+.me-actions,
+.persona-id-actions {
+  display: flex;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+.me-actions .peer-copy-chip {
+  min-height: 29px;
+}
+.me-actions #copy-peer {
+  flex: 1;
+  min-width: 0;
+  justify-content: space-between;
+}
+.me-actions #copy-peer svg {
+  flex: 0 0 auto;
+}
+.peer-fit {
+  display: flex;
+  min-width: 0;
+}
+.peer-fit-head {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.details-share {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.qr-box {
+  width: min(280px, 100%);
+  margin: 6px auto 14px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #fff;
+}
+.qr-box svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  fill: #000;
+  stroke: none;
+}
+#qr-link {
+  margin: 10px 0 14px;
+}
+
 .peer-copy-chip:hover {
   border-color: rgba(93, 149, 255, 0.55);
   background: rgba(59, 123, 255, 0.14);
