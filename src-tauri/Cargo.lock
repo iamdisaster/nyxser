@@ -6389,6 +6389,7 @@ dependencies = [
  "base64 0.22.1",
  "blake3",
  "chacha20poly1305",
+ "gtk",
  "hex",
  "jni 0.22.5",
  "ndk-context",

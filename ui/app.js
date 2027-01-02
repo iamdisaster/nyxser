@@ -221,25 +221,45 @@ function sortedMessages(messages) {
   });
 }
 
-async function copyText(value, doneMsg, flashButton) {
+async function copyText(value, doneMsg, button) {
   if (!value) return;
-  try {
-    await navigator.clipboard.writeText(value);
-    if (flashButton) {
-      flashButton.classList.add("copied");
-      const labelNode = flashButton.querySelector("span");
-      const prev = labelNode ? labelNode.textContent : "";
-      if (labelNode) labelNode.textContent = "Copied";
-      setTimeout(() => {
-        flashButton.classList.remove("copied");
-        if (labelNode) labelNode.textContent = prev;
-      }, 1400);
-    } else {
-      toast(doneMsg || "Copied to clipboard.", "success");
-    }
-  } catch (_err) {
+  const copied = await toClipboard(value);
+  if (button) {
+    flashLabel(button, copied ? "Copied" : "Not copied", copied);
+  } else if (copied) {
+    toast(doneMsg || "Copied to clipboard.", "success");
+  } else {
     toast(value, "info", 5000);
   }
+}
+
+async function toClipboard(text) {
+  if (window.NyxserAndroid) {
+    window.NyxserAndroid.copy(text);
+    return true;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (_err) {
+    // WebKitGTK sometimes refuses, also right after a click. Then Nyxser itself copies.
+    return call("copy_text", { text }).catch(() => false);
+  }
+}
+
+/* Show `text` on a button for a moment. A button with only an icon changes its color. */
+function flashLabel(button, text, good) {
+  const label = button.querySelector("span");
+  if (label) {
+    button.dataset.label ||= label.textContent;
+    label.textContent = text;
+  }
+  button.classList.toggle("copied", good);
+  clearTimeout(button.flashTimer);
+  button.flashTimer = setTimeout(() => {
+    button.classList.remove("copied");
+    if (label) label.textContent = button.dataset.label;
+  }, 1400);
 }
 
 /* Shows as much of a PeerId as the element has room for. CSS cuts the first
@@ -2133,9 +2153,15 @@ document.getElementById("qr-close").addEventListener("click", () => {
   document.getElementById("qr").classList.add("hidden");
 });
 document.getElementById("qr-copy").addEventListener("click", () => {
-  copyText(peerLink(state.qrPeer), "Link copied.");
+  // The message in the corner is easy to miss, so the button itself says it.
+  copyText(peerLink(state.qrPeer), "", document.getElementById("qr-copy"));
 });
 document.getElementById("qr-share").addEventListener("click", () => sharePeer(state.qrPeer));
+// Only Android has a share sheet. Elsewhere, Share would do the same as Copy.
+if (!window.NyxserAndroid) {
+  document.getElementById("qr-share").classList.add("hidden");
+  document.getElementById("qr-copy").classList.replace("ghost", "primary");
+}
 
 document.getElementById("me-avatar").addEventListener("click", () => {
   if (state.session?.peer_id) copyText(state.session.peer_id, "Your PeerId was copied.");

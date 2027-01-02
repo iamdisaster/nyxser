@@ -490,6 +490,18 @@ fn qr_code(text: String) -> Result<qr::QrView, String> {
     qr::encode(&text)
 }
 
+/// Copy without asking the page. Returns false where only the page can copy.
+#[tauri::command]
+fn copy_text(text: String) -> bool {
+    #[cfg(target_os = "linux")]
+    if gtk::is_initialized_main_thread() {
+        gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_text(&text);
+        return true;
+    }
+    let _ = text;
+    false
+}
+
 pub fn destroy() -> Result<(), String> {
     if other_nyxser_running() {
         return Err("close Nyxser before --destroy".to_string());
@@ -630,6 +642,7 @@ pub fn run() {
             delete_messenger_conversation,
             remove_messenger_contact,
             mark_messenger_read,
+            copy_text,
             qr_code
         ])
         .run(tauri::generate_context!())

@@ -1,5 +1,7 @@
 package net.nyxser.messenger
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -67,6 +69,15 @@ class MainActivity : TauriActivity() {
     fun share(text: String) {
       val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
       runOnUiThread { startActivity(Intent.createChooser(send, null)) }
+    }
+
+    /** The page cannot do this itself, because WebView refuses it. */
+    @JavascriptInterface
+    fun copy(text: String) {
+      runOnUiThread {
+        getSystemService(ClipboardManager::class.java)
+          .setPrimaryClip(ClipData.newPlainText("Nyxser", text))
+      }
     }
 
     /** The link that opened the app. Gives each one only once. */

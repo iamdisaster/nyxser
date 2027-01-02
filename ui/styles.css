@@ -1028,6 +1028,16 @@ svg {
   height: 12.5px;
 }
 
+.copy-btn.copied {
+  color: var(--ok);
+  border-color: rgba(52, 211, 153, 0.5);
+}
+
+.primary.copy-btn.copied {
+  color: #04110b;
+  background: var(--ok);
+}
+
 /* ========================================================================= */
 /* BOTTOM ACTION DOCK & LUMINOUS CTA + MODERN SWITCH                         */
 /* ========================================================================= */
